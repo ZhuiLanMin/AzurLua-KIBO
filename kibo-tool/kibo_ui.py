@@ -457,9 +457,10 @@ class KiboRedesign:
         self.player_label.pack(fill="x", padx=8, pady=(1, 6))
 
         # 数据目录异常时的一行提示（E-101 / E-105）；点一下就能手动指定目录。
-        # 放在 context 卡后面、统计卡前面，平时不占位置（pack_forget）。
+        # 放在 context 卡后面、统计卡前面。注意 holder 初始不 pack：
+        # 显隐必须由 _show_path_banner / _hide_path_banner 整块负责，只隐藏
+        # 里面的 label 会在两张卡之间留一条空白（原因见 _hide_path_banner）。
         self.path_banner_holder = tk.Frame(self.body, bg=C["bg"])
-        self.path_banner_holder.pack(fill="x")
         self.path_banner = tk.Label(
             self.path_banner_holder, text="", fg=C["red"], bg=C["red_soft"],
             font=FONT_SMALL, anchor="w", justify="left", padx=8, pady=4,
@@ -471,6 +472,7 @@ class KiboRedesign:
         # Two quick counters.
         stats = tk.Frame(self.body, bg=C["bg"])
         stats.pack(fill="x", padx=8, pady=(0, 1))
+        self.stats_frame = stats
         self.kibo_stat = self._stat_card(stats, "特殊奇波", "—", C["gold"], 0)
         self.egg_stat = self._stat_card(stats, "待清理蛋", "—", C["green"], 1)
 
@@ -1336,6 +1338,8 @@ class KiboRedesign:
             self._banner_action = action
             self.path_banner.config(text=text, fg=fg, bg=bg)
             if not self._path_banner_shown:
+                # holder 平时不占位，显示时插回统计卡前面，再放 label。
+                self.path_banner_holder.pack(fill="x", before=self.stats_frame)
                 self.path_banner.pack(fill="x", padx=8, pady=(0, 2))
                 self._path_banner_shown = True
         except Exception:
@@ -1359,6 +1363,13 @@ class KiboRedesign:
             if self._path_banner_shown:
                 self.path_banner.pack_forget()
                 self._path_banner_shown = False
+            # holder 必须整块撤掉，不能只 hide label：
+            # Tk 的 pack 在容器的最后一个 slave 被 pack_forget 之后，
+            # 不会把容器自身的请求尺寸收回（空容器沿用上一次的高度），
+            # 于是「我的位置」和「特殊奇波 / 待清理蛋」之间会留下一条
+            # 与上次提示等高的空白栏。撤掉 holder 才是真的不占位。
+            if self.path_banner_holder.winfo_manager():
+                self.path_banner_holder.pack_forget()
         except Exception:
             pass
 
