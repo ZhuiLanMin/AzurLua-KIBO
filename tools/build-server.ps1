@@ -109,7 +109,7 @@ if (-not $SkipSmoke) {
     $savedState = $null
     try {
         # 冒烟环境：exe 在 dist\server，docs 在仓库根，用 KIBO_DOCS 指过去。
-        # TEMP 必须给长路径：本机 %TEMP% 是 8.3 短名（C:\Users\<用户>~1\...），
+        # TEMP 必须给长路径：本机 %TEMP% 是 8.3 短名（形如 用户目录~1\...），
         # PyInstaller onefile 的 bootloader 在这个路径下报 "Could not create temporary directory"。
         $smokeTmp = Join-Path $WorkDir 'temp'
         if (-not (Test-Path -LiteralPath $smokeTmp)) { New-Item -ItemType Directory -Path $smokeTmp -Force | Out-Null }
