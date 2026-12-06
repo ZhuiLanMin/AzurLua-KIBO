@@ -1,7 +1,7 @@
-﻿phase=done
+phase=done
 elapsed=20.0
 eggs=1
-units=6167
+units=42
 scan_id=1700000000-1000
 aoi=1.00
 aoi_orig=1.00

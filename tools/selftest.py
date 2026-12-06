@@ -257,18 +257,18 @@ def _restore_state(tmp):
 
 def t_read_scan_eggs_meta():
     tmp = _with_state({
-        'scan-eggs.txt': '#scan_id=1796452675-2899\n10000297,400.4,235.2,216.5\n',
+        'scan-eggs.txt': '#scan_id=1700000000-2899\n990297,400.4,235.2,216.5\n',
     })
     try:
         sid, rows = core.read_scan_eggs_meta()
-        assert sid == '1796452675-2899', sid
-        assert len(rows) == 1 and rows[0][0] == 10000297, rows
+        assert sid == '1700000000-2899', sid
+        assert len(rows) == 1 and rows[0][0] == 990297, rows
     finally:
         _restore_state(tmp)
 
 
 def t_read_scan_eggs_meta_legacy():
-    tmp = _with_state({'scan-eggs.txt': '10000297,400.4,235.2,216.5\n'})
+    tmp = _with_state({'scan-eggs.txt': '990297,400.4,235.2,216.5\n'})
     try:
         sid, rows = core.read_scan_eggs_meta()
         assert sid is None, sid
@@ -345,9 +345,9 @@ def t_contract_version_consistent():
 def t_prune_gone_basic():
     """同图内清理：目标消失 + 靠近过 → 从记忆库删（2026-12-05 用户实测的回归）。"""
     known = {
-        '1|100|4500019': {'x': 0, 'y': 0, 'z': 0, 'seen': '2026-12-05 12:00:00',
+        '1|100|990019': {'x': 0, 'y': 0, 'z': 0, 'seen': '2026-12-05 12:00:00',
                           'minD': 5.96, 'touched': True},
-        '1|100|200940': {'x': 0, 'y': 0, 'z': 0, 'seen': '2026-12-05 12:00:00',
+        '1|100|990020': {'x': 0, 'y': 0, 'z': 0, 'seen': '2026-12-05 12:00:00',
                          'minD': 542.0},
     }
     gone = {}
@@ -359,42 +359,42 @@ def t_prune_gone_basic():
     assert len(known) == 2
     # 超过宽限期：删掉靠近过的，保留没靠近过的
     assert core.prune_known_gone(known, '1', '100', set(), now_ts=104.0, gone_since=gone) is True
-    assert '1|100|4500019' not in known
-    assert '1|100|200940' in known
+    assert '1|100|990019' not in known
+    assert '1|100|990020' in known
 
 
 def t_prune_gone_keeps_visible():
     """目标仍在 targets 里 → 绝不删（哪怕靠近过）。"""
-    known = {'1|100|4500019': {'minD': 5.0, 'touched': True}}
+    known = {'1|100|990019': {'minD': 5.0, 'touched': True}}
     gone = {}
-    assert core.prune_known_gone(known, '1', '100', {4500019}, now_ts=200.0, gone_since=gone) is False
-    assert core.prune_known_gone(known, '1', '100', {4500019}, now_ts=210.0, gone_since=gone) is False
-    assert '1|100|4500019' in known
+    assert core.prune_known_gone(known, '1', '100', {990019}, now_ts=200.0, gone_since=gone) is False
+    assert core.prune_known_gone(known, '1', '100', {990019}, now_ts=210.0, gone_since=gone) is False
+    assert '1|100|990019' in known
 
 
 def t_prune_gone_legacy_min_d():
     """旧库没有 touched 字段时，用 minD <= NEAR_RADIUS 兜底判定「靠近过」。"""
     known = {
-        '1|100|4500118': {'minD': 11.43},     # 11 米也常见（交互距离比捕捉宽）
-        '1|100|4500166': {'minD': 711.9},     # 没靠近
+        '1|100|990118': {'minD': 11.43},     # 11 米也常见（交互距离比捕捉宽）
+        '1|100|990166': {'minD': 711.9},     # 没靠近
     }
     gone = {}
     core.prune_known_gone(known, '1', '100', set(), now_ts=300.0, gone_since=gone)
     core.prune_known_gone(known, '1', '100', set(), now_ts=304.0, gone_since=gone)
-    assert '1|100|4500118' not in known, 'minD 11.4 应被判定为靠近过并删除'
-    assert '1|100|4500166' in known, 'minD 711 不该被删'
+    assert '1|100|990118' not in known, 'minD 11.4 应被判定为靠近过并删除'
+    assert '1|100|990166' in known, 'minD 711 不该被删'
 
 
 def t_prune_gone_flapping_kept():
     """tips 抖动（出现→消失→出现）不该删。"""
-    known = {'1|100|4500019': {'minD': 5.0, 'touched': True}}
+    known = {'1|100|990019': {'minD': 5.0, 'touched': True}}
     gone = {}
     core.prune_known_gone(known, '1', '100', set(), now_ts=400.0, gone_since=gone)
     # 又出现了：清零计时
-    core.prune_known_gone(known, '1', '100', {4500019}, now_ts=401.0, gone_since=gone)
+    core.prune_known_gone(known, '1', '100', {990019}, now_ts=401.0, gone_since=gone)
     # 再消失：重新计时，不该立刻删
     assert core.prune_known_gone(known, '1', '100', set(), now_ts=402.0, gone_since=gone) is False
-    assert '1|100|4500019' in known
+    assert '1|100|990019' in known
 
 
 # ---------------------------------------------------------------------------
