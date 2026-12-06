@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -725,6 +726,73 @@ def t_contract_fixture():
     assert proc.returncode == 0, 'check_state exit=%d\n%s' % (proc.returncode, proc.stdout[-800:])
 
 
+# ---------------------------------------------------------------------------
+# 7. 发布脱敏：账号 / 会话标识只能是样本值
+# ---------------------------------------------------------------------------
+SAMPLE_ACCT = ('1000000001', '1000000002', '1000000003')
+_SAMPLE_ACCT_RE = re.compile(r'^1000000\d{3}$')
+_SAMPLE_SESSION_RE = re.compile(r'^1[0-9]{9}-\d{4}$')
+
+
+def _account_mentions(text):
+    """只抓"确定是账号/session"的位置，避免把占位符和 unix 时间戳当账号。
+
+    真实 playerId 是 10 位数字，跟 1.7e9 量级的时间戳撞形，所以不能对整个
+    文本做 ``1\\d{9}`` 的裸匹配，必须带上下文；契约里的 ``#acct=<playerId>``
+    这类占位符不是数字，直接跳过。
+    """
+    found = []
+    for m in re.finditer(r'#acct=([^\s#]+)', text):
+        val = m.group(1).strip()
+        if val.isdigit():
+            found.append(('#acct', val))
+    for m in re.finditer(r'#session=([^\s#]+)', text):
+        val = m.group(1).strip()
+        if re.match(r'^\d{10}-\d{4}$', val):
+            found.append(('#session', val))
+    for m in re.finditer(r'"(\d{9,12})\|\d+\|', text):
+        found.append(('known-key', m.group(1)))
+    for m in re.finditer(r'(?:账号|playerId|account)[^\d\n]{0,4}(1\d{9})', text):
+        found.append(('mention', m.group(1)))
+    return found
+
+
+def t_release_has_no_real_account_ids():
+    """fixtures 与对外文档里不允许出现真实账号 / 会话 id。"""
+    roots = [
+        os.path.join(ROOT, 'fixtures'),
+        os.path.join(ROOT, 'docs', 'kb'),
+        os.path.join(ROOT, 'docs', 'CONTRACT.md'),
+        os.path.join(ROOT, 'docs', 'mapdata', 'maps.json'),
+        os.path.join(ROOT, '使用说明.md'),
+        os.path.join(ROOT, 'SOURCE-README.md'),
+    ]
+    exts = ('.txt', '.json', '.md')
+    bad = []
+    for root in roots:
+        if os.path.isfile(root):
+            paths = [root]
+        elif os.path.isdir(root):
+            paths = []
+            for base, _dirs, files in os.walk(root):
+                paths.extend(os.path.join(base, n) for n in files if n.endswith(exts))
+        else:
+            continue
+        for path in paths:
+            try:
+                text = open(path, encoding='utf-8', errors='ignore').read()
+            except OSError:
+                continue
+            rel = os.path.relpath(path, ROOT)
+            for kind, val in _account_mentions(text):
+                if kind == '#session':
+                    if not _SAMPLE_SESSION_RE.match(val):
+                        bad.append('%s: #session=%s' % (rel, val))
+                elif not (_SAMPLE_ACCT_RE.match(val) or val in SAMPLE_ACCT):
+                    bad.append('%s: %s=%s' % (rel, kind, val))
+    assert not bad, '发现未脱敏的账号/会话标识：\n  ' + '\n  '.join(bad[:10])
+
+
 def main():
     print('kibo 离线自测')
     print('=' * 60)
@@ -823,6 +891,9 @@ def main():
     print('[6] 契约校验')
     check('三处契约版本一致', t_contract_version_consistent)
     check('fixtures\\state 通过 check_state', t_contract_fixture)
+
+    print('[7] 发布脱敏（账号 / 会话 id）')
+    check('fixtures 与文档不含真实账号 id', t_release_has_no_real_account_ids)
 
     print('=' * 60)
     print('通过 %d / 失败 %d' % (PASS, FAIL))
