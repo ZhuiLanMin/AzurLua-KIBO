@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>奇波全图 · Azur Promilia</title>
+<style>
+  :root{
+    --bg:#0b0f16; --panel:#121821; --panel2:#161d28; --line:#232c3a;
+    --fg:#d7e0ec; --muted:#8b98a9; --dim:#5b6779;
+    --gold:#f5c144; --green:#57d98a; --cyan:#6fd3ff; --blue:#7fb0ff;
+    --red:#ff7b72; --shadow:0 8px 26px rgba(0,0,0,.45);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--fg);
+    font:13px/1.5 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+    display:flex;flex-direction:column;overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  /* ---------------- 顶栏 ---------------- */
+  header.top{
+    display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);
+    flex:0 0 auto;z-index:5;
+  }
+  .brand{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:.3px}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 9px var(--gold)}
+  .maps{display:flex;gap:4px;flex-wrap:wrap}
+  .mapbtn{
+    position:relative;padding:4px 11px;border-radius:7px;cursor:pointer;
+    background:var(--panel2);border:1px solid var(--line);color:var(--muted);
+    font:inherit;font-size:12.5px;white-space:nowrap;transition:.12s;
+  }
+  .mapbtn:hover{color:var(--fg);border-color:#33415a}
+  .mapbtn.on{background:#1b2c46;border-color:#3f6ea8;color:#dcecff;box-shadow:inset 0 0 0 1px #3f6ea8}
+  .mapbtn.cur{color:#cfe8d6}
+  .mapbtn.cur::before{
+    content:"";position:absolute;left:3px;top:3px;width:5px;height:5px;border-radius:50%;
+    background:var(--green);box-shadow:0 0 6px var(--green);
+  }
+  .mapbtn.cur{padding-left:14px}
+  .grow{flex:1 1 auto}
+  .btn{
+    padding:4px 11px;border-radius:7px;cursor:pointer;font:inherit;font-size:12.5px;
+    background:var(--panel2);border:1px solid var(--line);color:var(--fg);
+  }
+  .btn:hover{border-color:#3f6ea8;color:#dcecff}
+  .chk{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
+  .chk input{accent-color:#3f6ea8;margin:0}
+  .badge{
+    font-size:11.5px;padding:2px 8px;border-radius:999px;
+    border:1px solid var(--line);background:var(--panel2);color:var(--muted);white-space:nowrap;
+  }
+  .badge.ok{color:#8ee0ad;border-color:#2c5a3f}
+  .badge.err{color:#ffb3ae;border-color:#5d2b2b;background:#221314}
+  .badge.warn{color:#ffd58a;border-color:#5a4620;background:#211a10}
+  /* ---------------- 主区 ---------------- */
+  main{flex:1 1 auto;min-height:0;display:flex;gap:10px;padding:10px}
+  .stage{
+    position:relative;flex:1 1 auto;min-width:0;min-height:0;
+    background:#080b11;border:1px solid var(--line);border-radius:10px;overflow:hidden;
+    box-shadow:var(--shadow);
+  }
+  #cv{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+  #cv.grabbing{cursor:grabbing}
+  .tip{
+    position:absolute;pointer-events:none;z-index:4;max-width:250px;
+    padding:5px 9px;border-radius:7px;white-space:pre-line;
+    background:rgba(9,13,20,.94);border:1px solid #3a4a63;color:#e8f0fb;
+    font-size:12px;line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.5);
+  }
+  .nearest{
+    position:absolute;left:10px;bottom:10px;z-index:3;
+    padding:5px 10px;border-radius:8px;font-size:12.5px;
+    background:rgba(9,13,20,.86);border:1px solid #2f4a74;color:#cfe2ff;
+    box-shadow:0 3px 14px rgba(0,0,0,.4);white-space:nowrap;
+  }
+  .nearest b{color:#fff;font-weight:600}
+  .fallback{
+    position:absolute;right:10px;top:10px;z-index:3;
+    padding:4px 9px;border-radius:7px;font-size:11.5px;
+    background:rgba(60,20,20,.85);border:1px solid #6b2f2f;color:#ffc9c4;
+  }
+  .zoomhint{
+    position:absolute;right:10px;bottom:10px;z-index:3;font-size:11px;color:#5f6d80;
+    background:rgba(9,13,20,.7);padding:3px 8px;border-radius:6px;
+  }
+  /* ---------------- 侧栏 ---------------- */
+  aside.side{
+    flex:0 0 268px;min-height:0;overflow:auto;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+  }
+  aside.side::-webkit-scrollbar{width:9px}
+  aside.side::-webkit-scrollbar-thumb{background:#2a3444;border-radius:5px}
+  .sec{margin-bottom:12px}
+  .sec h3{
+    margin:0 0 6px;font-size:11.5px;font-weight:600;letter-spacing:.6px;
+    color:var(--dim);text-transform:uppercase;
+  }
+  .rows{display:flex;flex-direction:column;gap:3px}
+  .row{display:flex;justify-content:space-between;gap:10px;font-size:12.5px}
+  .row .k{color:var(--muted);white-space:nowrap}
+  .row .v{color:var(--fg);text-align:right;word-break:break-all}
+  .row .v.mono{font-variant-numeric:tabular-nums;font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
+  .legend{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted)}
+  .legend li{display:flex;align-items:center;gap:8px}
+  .legend i{width:12px;height:12px;flex:0 0 12px;display:block;position:relative}
+  .lg.player{border-radius:50%;background:#fff;box-shadow:0 0 6px rgba(255,255,255,.7)}
+  .lg.kibo{background:var(--gold);transform:rotate(45deg);border-radius:1px}
+  .lg.egg{border-radius:50%;background:#ff5a5a;box-shadow:0 0 6px rgba(255,90,90,.55)}
+  .lg.eggmem{border-radius:50%;border:2px solid rgba(255,90,90,.65);background:transparent}
+  .lg.kibomem{border:2px solid rgba(247,201,79,.8);transform:rotate(45deg);background:transparent}
+  .lg.tp{background:rgba(76,141,255,.55);border:1.5px solid var(--blue);border-radius:1px}
+  .lg.iS{width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid var(--cyan);flex:0 0 12px}
+  .lg.iE{background:rgba(111,211,255,.35);border:1.5px solid var(--cyan)}
+  .lg.iH::before,.lg.iH::after{
+    content:"";position:absolute;left:1px;top:5px;width:10px;height:1.6px;background:var(--cyan);
+  }
+  .lg.iH::before{transform:rotate(45deg)} .lg.iH::after{transform:rotate(-45deg)}
+  .lg.dash{height:0;border-top:2px dashed var(--blue);margin-top:6px}
+  .hint{margin:8px 0 0;font-size:11.5px;color:var(--dim);line-height:1.6}
+  /* ---------------- 底栏 ---------------- */
+  footer.bottom{
+    flex:0 0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    padding:6px 12px;background:var(--panel);border-top:1px solid var(--line);
+    font-size:12px;color:var(--muted);
+  }
+  footer.bottom .mono{font-family:Consolas,"Cascadia Mono",monospace;color:#a9c4e6}
+  footer.bottom .sep{color:#2c3542}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><span class="dot"></span>奇波全图</div>
+  <div class="maps" id="mapBtns"></div>
+  <div class="grow"></div>
+  <span class="badge" id="baseWarn" hidden>底图不可用</span>
+  <span class="badge warn" id="sceneWarn" hidden></span>
+  <button class="btn" id="btnRefresh" title="立即重新读取状态文件">刷新</button>
+  <label class="chk" title="每 1 秒轮询 /api/state"><input type="checkbox" id="autoChk" checked>自动刷新</label>
+  <span class="badge" id="conn">连接中…</span>
+</header>
+
+<main>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="tip" id="tip" hidden></div>
+    <div class="nearest" id="nearest">最近传送点：—</div>
+    <div class="fallback" id="fallbackHint" hidden>底图不可用 · 网格示意</div>
+    <div class="zoomhint">滚轮缩放 · 拖拽平移 · 双击复位</div>
+  </div>
+
+  <aside class="side">
+    <div class="sec">
+      <h3>图例</h3>
+      <ul class="legend">
+        <li><i class="lg player"></i>玩家（白点 + 朝向箭头）</li>
+        <li><i class="lg kibo"></i>奇波（金色菱形）</li>
+        <li><i class="lg egg"></i>蛋（红色圆点）</li>
+        <li><i class="lg iE"></i>交互 E · 蛋类</li>
+        <li><i class="lg iS"></i>交互 S · 采集</li>
+        <li><i class="lg iH"></i>交互 H · 攻击采集</li>
+        <li><i class="lg tp"></i>传送点（蓝色方块）</li>
+        <li><i class="lg dash"></i>玩家 → 最近传送点</li>
+      </ul>
+    </div>
+
+    <div class="sec">
+      <h3>计数</h3>
+      <div class="rows" id="counts"></div>
+    </div>
+
+    <div class="sec">
+      <h3>场景 / 坐标</h3>
+      <div class="rows" id="sceneInfo"></div>
+    </div>
+
+    <div class="sec">
+      <h3>最近传送点</h3>
+      <div class="rows" id="nearInfo"></div>
+    </div>
+
+    <div class="sec">
+      <h3>数据</h3>
+      <div class="rows" id="dataInfo"></div>
+      <p class="hint">
+        底图来自 ok-ap 的 assets/map（只读，不复制进仓库）。
+        奇波点位由 <code>targets.txt</code> 的世界坐标正向投影得到。
+      </p>
+    </div>
+  </aside>
+</main>
+
+<footer class="bottom">
+  <span>鼠标世界坐标</span>
+  <span class="mono" id="mouseWorld">—</span>
+  <span class="sep">|</span>
+  <span>底图像素</span>
+  <span class="mono" id="mousePix">—</span>
+  <span class="sep">|</span>
+  <span>缩放</span>
+  <span class="mono" id="zoomVal">—</span>
+  <span class="sep">|</span>
+  <span>底图尺寸</span>
+  <span class="mono" id="refVal">—</span>
+</footer>
+
+<script>
+"use strict";
+/* ==================================================================
+   奇波全图 —— 把内存里读到的世界坐标画到 ok-ap 的游戏底图上
+   投影（已验证）:
+     scale = width / scene_size[0]
+     dx,dz = x-offset[0], z-offset[1]
+     c,s   = cos/sin(rotation)
+     px = width/2  + scale*( c*dx + s*dz)
+     py = height/2 - scale*( c*dz - s*dx)
+   反向:
+     ux = (px-width/2)/scale ; uz = (height/2-py)/scale
+     x = offset[0] + c*ux - s*uz ; z = offset[1] + s*ux + c*uz
+   px/py 是 width×height 逻辑坐标系；显示到 reference.jpg 要乘
+   reference_size[0]/width（不是写死的 0.1875，夏露露村是 0.75）。
+   ================================================================== */
+
+const $ = (sel) => document.querySelector(sel);
+const TAU = Math.PI * 2;
+const DIRS = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+
+/* ---------------- 状态 ---------------- */
+const S = {
+  maps: [], meta: null,
+  sel: null, selArea: null,
+  userPicked: false, follow: true,
+  scene: null, sceneName: "",
+  view: { k: 1, tx: 0, ty: 0 },
+  img: null, imgOk: false, imgFailed: false, imgToken: 0,
+  player: null, targets: [], interacts: [], eggs: [],
+  dataTime: 0, pollTimer: 0, polling: false,
+  online: null, error: "",
+  // heartbeat.txt 判活。stale = 文件在但心跳超时（游戏可能已退出/挂起）
+  heartbeat: null, stale: null,
+  // /api/health 的运行时状态（runtimeState: ok / failed / unknown）
+  // failed = AzurLua 把 Lua 运行时终止了，刷新页面不会恢复，必须重启游戏
+  runtime: null, healthAt: 0,
+  mouse: null, hover: null, markers: [],
+  dirty: false
+};
+
+/* ---------------- 工具 ---------------- */
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fmtDist(d) {
+  if (!isFinite(d)) return "—";
+  return d >= 100 ? d.toFixed(0) : d.toFixed(1);
+}
+function fmtTime(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  const p = (n) => (n < 10 ? "0" + n : "" + n);
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function bearing(dx, dz) {
+  if (!isFinite(dx) || !isFinite(dz) || (dx === 0 && dz === 0)) return "—";
+  let deg = Math.atan2(dx, dz) * 180 / Math.PI;   /* +Z=北, +X=东 */
+  if (deg < 0) deg += 360;
+  return DIRS[Math.round(deg / 45) % 8];
+}
+
+/* ---------------- 投影 / 反投影 ---------------- */
+function projFor(m) {
+  if (!m) return null;
+  if (m._proj) return m._proj;
+  const w = m.width, h = m.height;
+  const sx = w / m.scene_size[0], sy = h / m.scene_size[1];
+  const rad = (m.rotation || 0) * Math.PI / 180;
+  const c = Math.cos(rad), s = Math.sin(rad);
+  const ox = m.offset[0], oz = m.offset[1];
+  const fx = m.reference_size[0] / w, fy = m.reference_size[1] / h;
+  m._proj = {
+    toRef(x, z) {
+      const dx = x - ox, dz = z - oz;
+      const px = w / 2 + sx * (c * dx + s * dz);
+      const py = h / 2 - sy * (c * dz - s * dx);
+      return [px * fx, py * fy];
+    },
+    toWorld(rx, ry) {
+      const px = rx / fx, py = ry / fy;
+      const ux = (px - w / 2) / sx, uz = (h / 2 - py) / sy;
+      return [ox + c * ux - s * uz, oz + s * ux + c * uz];
+    }
+  };
+  return m._proj;
+}
+
+/* ---------------- 状态文件解析（严格按 docs/CONTRACT.md） ---------------- */
+const NUM = "-?[0-9]+(?:\\.[0-9]+)?";
+const RE_TARGET = new RegExp(`^([0-9]+),(${NUM}),(${NUM}),(${NUM})$`);
+const RE_PLAYER1 = new RegExp(`^(${NUM}),(${NUM}),(${NUM})$`);
+const RE_PLAYER2 = new RegExp(`^(${NUM}),(${NUM})$`);
+const RE_INTER = new RegExp(`^([ESH]),(${NUM}),(${NUM}),(${NUM}),([^,]+)(?:,([0-9]+))?$`);
+const RE_EGG = new RegExp(`^([0-9]+),(${NUM}),(${NUM}),(${NUM})$`);
+const RE_ACCT = /^#acct=([0-9]+)$/;
+const RE_MAP = /^#map=([0-9]+)$/;
+
+function lines(text) {
+  return String(text || "").split(/\r?\n/).map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim());
+}
+
+function parseTargets(text) {
+  const out = { scene: null, acct: null, list: [] };
+  for (const line of lines(text)) {
+    const m = RE_MAP.exec(line);
+    if (m) { out.scene = Number(m[1]); continue; }
+    const a = RE_ACCT.exec(line);
+    if (a) { out.acct = a[1]; continue; }
+    if (line.startsWith("#")) continue;
+    const d = RE_TARGET.exec(line);
+    if (!d) continue;
+    out.list.push({ id: d[1], x: +d[2], y: +d[3], z: +d[4] });
+  }
+  return out;
+}
+
+function parsePlayer(text) {
+  /* 之后 player.txt 头部有 #session/#cycle/#updated，必须先跳过注释行，
+     否则 ls[0] 是 "#session=..." 而不是坐标，玩家点会直接从地图上消失。 */
+  const ls = lines(text).filter((x) => x && !x.startsWith("#"));
+  if (!ls.length) return null;
+  /* 第 1 行是 x,z,y（不是 x,y,z！） */
+  const a = RE_PLAYER1.exec(ls[0]);
+  if (!a) return null;
+  const out = { x: +a[1], z: +a[2], y: +a[3], fx: 0, fz: 0, hasDir: false };
+  if (ls.length > 1) {
+    const b = RE_PLAYER2.exec(ls[1]);
+    if (b) { out.fx = +b[1]; out.fz = +b[2]; out.hasDir = true; }
+  }
+  return out;
+}
+
+function parseInteracts(text) {
+  const list = [];
+  for (const line of lines(text)) {
+    if (line.startsWith("#")) continue;
+    const m = RE_INTER.exec(line);
+    if (!m) continue;
+    list.push({ type: m[1], x: +m[2], z: +m[3], dist: +m[4], dir: m[5], sid: m[6] || "0" });
+  }
+  return list;
+}
+
+function parseEggs(text) {
+  const list = [];
+  for (const line of lines(text)) {
+    if (line.startsWith("#")) continue;
+    const m = RE_EGG.exec(line);
+    if (!m) continue;
+    list.push({ id: m[1], x: +m[2], y: +m[3], z: +m[4] });
+  }
+  return list;
+}
+
+/* ---------------- 画布 ---------------- */
+const cv = $("#cv");
+const stage = $("#stage");
+const ctx = cv.getContext("2d");
+let dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+
+function cssSize() { return { w: cv.clientWidth || 800, h: cv.clientHeight || 600 }; }
+
+function fitView() {
+  const m = S.sel;
+  const { w, h } = cssSize();
+  if (!m) { S.view = { k: 1, tx: 0, ty: 0 }; return; }
+  const [rw, rh] = m.reference_size;
+  const k = Math.min(w / rw, h / rh) * 0.985;
+  S.view = { k, tx: (w - rw * k) / 2, ty: (h - rh * k) / 2 };
+}
+
+function sx(rx) { return S.view.tx + rx * S.view.k; }
+function sy(ry) { return S.view.ty + ry * S.view.k; }
+
+function schedule() { if (!S.dirty) { S.dirty = true; requestAnimationFrame(paint); } }
+
+function paint() {
+  S.dirty = false;
+  const { w, h } = cssSize();
+  const bw = Math.max(1, Math.round(w * dpr)), bh = Math.max(1, Math.round(h * dpr));
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#080b11";
+  ctx.fillRect(0, 0, w, h);
+
+  const m = S.sel;
+  S.markers = [];
+  if (!m) {
+    ctx.fillStyle = "#5b6779";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("没有可用地图（docs/mapdata/maps.json）", w / 2, h / 2);
+    ctx.textAlign = "left";
+    return;
+  }
+
+  const [rw, rh] = m.reference_size;
+  const { k, tx, ty } = S.view;
+  const rectW = rw * k, rectH = rh * k;
+
+  /* 底图 or 网格 */
+  if (S.imgOk && S.img) {
+    ctx.imageSmoothingEnabled = k < 1.3;
+    try { ctx.drawImage(S.img, tx, ty, rectW, rectH); } catch (e) { /* 解码中断：退网格 */ }
+    ctx.fillStyle = "rgba(8,12,20,0.16)";
+    ctx.fillRect(tx, ty, rectW, rectH);
+  } else {
+    ctx.fillStyle = "#151b24";
+    ctx.fillRect(tx, ty, rectW, rectH);
+    let step = 128;
+    while (step * k < 26) step *= 2;
+    ctx.strokeStyle = "rgba(150,175,210,0.10)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = 0; gx <= rw; gx += step) {
+      const x = Math.round(sx(gx)) + 0.5;
+      ctx.moveTo(x, ty); ctx.lineTo(x, ty + rectH);
+    }
+    for (let gy = 0; gy <= rh; gy += step) {
+      const y = Math.round(sy(gy)) + 0.5;
+      ctx.moveTo(tx, y); ctx.lineTo(tx + rectW, y);
+    }
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "rgba(120,170,255,0.32)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(tx + 0.5, ty + 0.5, rectW, rectH);
+
+  const proj = projFor(m);
+  const wrapX = (rx, ry) => [sx(rx), sy(ry)];
+
+  /* ---- 传送点 ---- */
+  const teleports = (m.waypoints || []).map((wp) => {
+    const [rx, ry] = proj.toRef(wp.world[0], wp.world[2]);
+    return { wp, x: sx(rx), y: sy(ry), rx, ry };
+  });
+
+  /* ---- 最近传送点 ---- */
+  let nearest = null;
+  if (S.player) {
+    for (const t of teleports) {
+      const d = Math.hypot(t.wp.world[0] - S.player.x, t.wp.world[2] - S.player.z);
+      if (!nearest || d < nearest.dist) nearest = { ...t, dist: d };
+    }
+  }
+
+  /* ---- 以下点位裁剪到地图矩形内（场景不匹配时不会画到图外） ---- */
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(tx, ty, rectW, rectH);
+  ctx.clip();
+
+  /* ---- 交互物 ---- */
+  // 当前帧数据（targets/eggs/interacts）只属于「当前游戏场景」。
+  // 选中别的地图时必须丢弃，否则会把 A 图的坐标投影到 B 图底图上（串图）。
+  const selScene = m.scene_id;
+  const curMatch = S.scene != null && S.scene === selScene;
+  for (const it of (curMatch ? S.interacts : [])) {
+    const [rx, ry] = proj.toRef(it.x, it.z);
+    const x = sx(rx), y = sy(ry);
+    if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+    drawInteract(x, y, it.type);
+    S.markers.push({ x, y, r: 6, kind: "interact", data: it });
+  }
+
+  /* ---- 蛋（红色，比奇波略小一圈） ---- */
+  for (const egg of (curMatch ? S.eggs : [])) {
+    const [rx, ry] = proj.toRef(egg.x, egg.z);
+    const x = sx(rx), y = sy(ry);
+    if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+    ctx.beginPath();
+    ctx.arc(x, y, 9, 0, TAU);
+    ctx.strokeStyle = "rgba(255,90,90,.30)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, TAU);
+    ctx.fillStyle = "#ff5a5a";
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "rgba(0,0,0,.75)";
+    ctx.stroke();
+    S.markers.push({ x, y, r: 8, kind: "egg", data: egg });
+  }
+
+  /* ---- 蛋（记忆库：本图已记录、此刻未加载 → 空心红圈） ---- */
+  const libKey = S.acct != null ? `${S.acct}|${selScene}|` : null;
+  if (libKey) {
+    const curEgg = new Set(S.eggs.map((e) => String(e.id)));
+    for (const [k, v] of Object.entries(S.eggLib || {})) {
+      if (!k.startsWith(libKey)) continue;
+      const id = k.split("|")[2];
+      if (curEgg.has(id)) continue;
+      if (typeof v.x !== "number" || typeof v.z !== "number") continue;
+      const [rx, ry] = proj.toRef(v.x, v.z);
+      const x = sx(rx), y = sy(ry);
+      if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, TAU);
+      ctx.fillStyle = "#ff5a5a";
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "rgba(0,0,0,.75)";
+      ctx.stroke();
+      S.markers.push({ x, y, r: 8, kind: "eggmem", data: { id, x: v.x, z: v.z } });
+    }
+  }
+
+  /* ---- 奇波（金色菱形） ---- */
+  for (const t of (curMatch ? S.targets : [])) {
+    const [rx, ry] = proj.toRef(t.x, t.z);
+    const x = sx(rx), y = sy(ry);
+    if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+    const hot = S.hover && S.hover.kind === "kibo" && S.hover.data.id === t.id;
+    drawKibo(x, y, hot);
+    S.markers.push({ x, y, r: 12, kind: "kibo", data: t });
+  }
+
+  /* ---- 奇波（记忆库：本图已记录、此刻未加载 → 空心金菱形） ---- */
+  if (libKey) {
+    const curKibo = new Set(S.targets.map((t) => String(t.id)));
+    for (const [k, v] of Object.entries(S.knownLib || {})) {
+      if (!k.startsWith(libKey)) continue;
+      const id = k.split("|")[2];
+      if (curKibo.has(id)) continue;
+      if (typeof v.x !== "number" || typeof v.z !== "number") continue;
+      const [rx, ry] = proj.toRef(v.x, v.z);
+      const x = sx(rx), y = sy(ry);
+      if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = "#f7c94f";
+      ctx.fillRect(-7, -7, 14, 14);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "rgba(0,0,0,.85)";
+      ctx.strokeRect(-7, -7, 14, 14);
+      ctx.restore();
+      S.markers.push({ x, y, r: 12, kind: "kibomem", data: { id, x: v.x, z: v.z } });
+    }
+  }
+
+  /* ---- 连线 + 传送点方块 ---- */
+  const nearestId = nearest ? nearest.wp.id : null;
+  if (S.player && nearest) {
+    const [prx, pry] = proj.toRef(S.player.x, S.player.z);
+    ctx.save();
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "rgba(127,176,255,0.85)";
+    ctx.beginPath();
+    ctx.moveTo(sx(prx), sy(pry));
+    ctx.lineTo(nearest.x, nearest.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (const t of teleports) {
+    const hot = S.hover && S.hover.kind === "tp" && S.hover.data.id === t.wp.id;
+    const isNear = nearestId != null && t.wp.id === nearestId;
+    if (isNear) {
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, 14, 0, TAU);
+      ctx.strokeStyle = "rgba(205,228,255,0.95)";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawTeleport(t.x, t.y, hot || isNear);
+    S.markers.push({ x: t.x, y: t.y, r: 8, kind: "tp", data: t.wp });
+  }
+
+  /* ---- 玩家（白点 + 朝向箭头） ---- */
+  if (S.player) {
+    const [rx, ry] = proj.toRef(S.player.x, S.player.z);
+    const x = sx(rx), y = sy(ry);
+    let ax = 0, ay = -1;
+    if (S.player.hasDir) {
+      const [rx2, ry2] = proj.toRef(S.player.x + S.player.fx * 20, S.player.z + S.player.fz * 20);
+      const dxs = sx(rx2) - x, dys = sy(ry2) - y;
+      const len = Math.hypot(dxs, dys);
+      if (len > 0.001) { ax = dxs / len; ay = dys / len; }
+    }
+    if (S.player.hasDir) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.92)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + ax * 6, y + ay * 6);
+      ctx.lineTo(x + ax * 24, y + ay * 24);
+      ctx.stroke();
+      const px = -ay, py = ax;
+      const tipX = x + ax * 30, tipY = y + ay * 30;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(x + ax * 21 + px * 5, y + ay * 21 + py * 5);
+      ctx.lineTo(x + ax * 21 - px * 5, y + ay * 21 - py * 5);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5, 0, TAU);
+    ctx.save();
+    ctx.shadowColor = "rgba(255,255,255,.95)";
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ctx.restore();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "rgba(0,0,0,0.75)";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 11, 0, TAU);
+    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    S.markers.push({ x, y, r: 10, kind: "player", data: S.player });
+  }
+  ctx.restore();
+
+  if (nearest) drawNearestBadge(nearest, w, h);
+  updateNearestLabel(nearest);
+}
+
+/* 最近传送点：在点旁画名牌，保证缩到最小时也能看见 */
+function drawNearestBadge(nearest, w, h) {
+  const name = nearest.wp.name || `#${nearest.wp.id}`;
+  ctx.save();
+  ctx.font = "12px 'Microsoft YaHei', system-ui, sans-serif";
+  const tw = ctx.measureText(name).width;
+  const bw = tw + 16, bh = 19;
+  let bx = nearest.x + 16, by = nearest.y - bh - 8;
+  if (bx + bw > w - 6) bx = nearest.x - bw - 16;
+  if (by < 6) by = nearest.y + 14;
+  bx = Math.max(6, Math.min(w - bw - 6, bx));
+  by = Math.max(6, Math.min(h - bh - 6, by));
+
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 6);
+  else ctx.rect(bx, by, bw, bh);
+  ctx.fillStyle = "rgba(9,13,20,0.88)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(127,176,255,0.65)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#dbe9ff";
+  ctx.textBaseline = "middle";
+  ctx.fillText(name, bx + 8, by + bh / 2 + 0.5);
+  ctx.restore();
+}
+
+/* ---------------- 形状 ---------------- */
+function drawKibo(x, y, hot) {
+  const r = hot ? 12.5 : 9.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x, y + r);
+  ctx.lineTo(x - r, y);
+  ctx.closePath();
+  ctx.save();
+  ctx.shadowColor = "rgba(245,193,68,.85)";
+  ctx.shadowBlur = hot ? 15 : 8;
+  ctx.fillStyle = hot ? "#ffe9a8" : "#f7c94f";
+  ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = "rgba(0,0,0,.85)";
+  ctx.stroke();
+}
+
+function drawTeleport(x, y, hot) {
+  const r = hot ? 6.5 : 5;
+  ctx.beginPath();
+  ctx.rect(x - r, y - r, r * 2, r * 2);
+  ctx.fillStyle = hot ? "rgba(150,195,255,.85)" : "rgba(76,141,255,.55)";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = hot ? "#e3efff" : "#7fb0ff";
+  ctx.stroke();
+}
+
+function drawInteract(x, y, type) {
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(0,0,0,.55)";
+  ctx.fillStyle = "rgba(111,211,255,.45)";
+  if (type === "E") {
+    ctx.beginPath();
+    ctx.rect(x - 3.6, y - 3.6, 7.2, 7.2);
+    ctx.fill();
+    ctx.strokeStyle = "#6fd3ff";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  } else if (type === "S") {
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4.6);
+    ctx.lineTo(x + 4.2, y + 3.4);
+    ctx.lineTo(x - 4.2, y + 3.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#6fd3ff";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(x - 3.6, y - 3.6); ctx.lineTo(x + 3.6, y + 3.6);
+    ctx.moveTo(x + 3.6, y - 3.6); ctx.lineTo(x - 3.6, y + 3.6);
+    ctx.strokeStyle = "#6fd3ff";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  }
+}
+
+/* ---------------- 最近传送点 ---------------- */
+function updateNearestLabel(nearest) {
+  const el = $("#nearest");
+  if (!S.player) { el.textContent = "最近传送点：—（无玩家坐标）"; return; }
+  if (!nearest) { el.textContent = "最近传送点：—（本图无传送点）"; return; }
+  const dx = nearest.wp.world[0] - S.player.x;
+  const dz = nearest.wp.world[2] - S.player.z;
+  el.innerHTML = `最近：<b>${esc(nearest.wp.name)}</b> ${fmtDist(nearest.dist)}m ${bearing(dx, dz)}`;
+}
+
+/* ---------------- 悬停 / 坐标读数 ---------------- */
+const tipEl = $("#tip");
+function hitTest(mx, my) {
+  let best = null, bestD = Infinity;
+  for (const mk of S.markers) {
+    const d = Math.hypot(mk.x - mx, mk.y - my);
+    if (d <= Math.max(mk.r, 9) && d < bestD) { bestD = d; best = mk; }
+  }
+  return best;
+}
+
+function tipText(mk) {
+  const p = S.player;
+  const dist2 = (wx, wz) => (p ? Math.hypot(wx - p.x, wz - p.z) : NaN);
+  const dir2 = (wx, wz) => (p ? bearing(wx - p.x, wz - p.z) : "—");
+  const dyOf = (wy) => (p && isFinite(wy) ? ` · 高度差 ${(wy - p.y >= 0 ? "+" : "")}${(wy - p.y).toFixed(1)}m` : "");
+  if (mk.kind === "kibo") {
+    const t = mk.data;
+    return `奇波 #${t.id}\n距离 ${fmtDist(dist2(t.x, t.z))}m（水平）· 方位 ${dir2(t.x, t.z)}${dyOf(t.y)}`;
+  }
+  if (mk.kind === "tp") {
+    const w = mk.data;
+    const cat = w.mark_type_name || w.category || "传送点";
+    return `${w.name}\n${cat} · #${w.id}\n距离 ${fmtDist(dist2(w.world[0], w.world[2]))}m · 方位 ${dir2(w.world[0], w.world[2])}${dyOf(w.world[1])}`;
+  }
+  if (mk.kind === "egg") {
+    const e = mk.data;
+    return `蛋 #${e.id}\n距离 ${fmtDist(dist2(e.x, e.z))}m（水平）· 方位 ${dir2(e.x, e.z)}${dyOf(e.y)}`;
+  }
+  if (mk.kind === "interact") {
+    const it = mk.data;
+    const label = it.type === "E" ? "E · 蛋类" : it.type === "S" ? "S · 采集" : "H · 攻击采集";
+    return `交互 ${label}\nsId ${it.sid} · 距离 ${fmtDist(dist2(it.x, it.z))}m · 方位 ${dir2(it.x, it.z)}`;
+  }
+  if (mk.kind === "player") {
+    const pl = mk.data;
+    return `玩家\nX ${pl.x.toFixed(2)} Z ${pl.z.toFixed(2)} Y ${pl.y.toFixed(2)}`;
+  }
+  return "";
+}
+
+function updateHover() {
+  const m = S.mouse;
+  if (!m) { if (S.hover) { S.hover = null; tipEl.hidden = true; schedule(); } return; }
+  const mk = hitTest(m.x, m.y);
+  const changed = (mk && !S.hover) || (!mk && S.hover) ||
+    (mk && S.hover && (mk.kind !== S.hover.kind || mk.data !== S.hover.data));
+  S.hover = mk || null;
+  if (mk) {
+    tipEl.hidden = false;
+    tipEl.textContent = tipText(mk);
+    const pad = 14;
+    const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+    const { w, h } = cssSize();
+    let lx = m.x + pad, ly = m.y + pad;
+    if (lx + tw > w - 4) lx = m.x - tw - pad;
+    if (ly + th > h - 4) ly = m.y - th - pad;
+    tipEl.style.left = Math.max(4, lx) + "px";
+    tipEl.style.top = Math.max(4, ly) + "px";
+  } else {
+    tipEl.hidden = true;
+  }
+  if (changed) schedule();
+}
+
+function updateReadout() {
+  const m = S.sel;
+  const worldEl = $("#mouseWorld"), pixEl = $("#mousePix"), zoomEl = $("#zoomVal");
+  zoomEl.textContent = m ? (S.view.k * 100).toFixed(0) + "%" : "—";
+  if (!m || !S.mouse) { worldEl.textContent = "—"; pixEl.textContent = "—"; return; }
+  const rx = (S.mouse.x - S.view.tx) / S.view.k;
+  const ry = (S.mouse.y - S.view.ty) / S.view.k;
+  const [rw, rh] = m.reference_size;
+  if (rx < 0 || ry < 0 || rx > rw || ry > rh) {
+    worldEl.textContent = "图外";
+    pixEl.textContent = `(${rx.toFixed(0)}, ${ry.toFixed(0)})`;
+    return;
+  }
+  const [wx, wz] = projFor(m).toWorld(rx, ry);
+  worldEl.textContent = `X ${wx.toFixed(2)}  Z ${wz.toFixed(2)}`;
+  pixEl.textContent = `(${rx.toFixed(1)}, ${ry.toFixed(1)}) / ${rw}×${rh}`;
+}
+
+/* ---------------- 交互事件 ---------------- */
+cv.addEventListener("mousemove", (e) => {
+  const r = cv.getBoundingClientRect();
+  S.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  if (!drag.active) { updateHover(); updateReadout(); }
+});
+
+cv.addEventListener("mouseleave", () => {
+  S.mouse = null;
+  S.hover = null;
+  tipEl.hidden = true;
+  updateReadout();
+  schedule();
+});
+
+const drag = { active: false, x: 0, y: 0, tx: 0, ty: 0, moved: 0 };
+
+cv.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  drag.active = true;
+  drag.x = e.clientX; drag.y = e.clientY;
+  drag.tx = S.view.tx; drag.ty = S.view.ty;
+  drag.moved = 0;
+  cv.classList.add("grabbing");
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件/已释放：忽略 */ }
+});
+
+cv.addEventListener("pointermove", (e) => {
+  if (!drag.active) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.moved = Math.max(drag.moved, Math.abs(dx) + Math.abs(dy));
+  S.view.tx = drag.tx + dx;
+  S.view.ty = drag.ty + dy;
+  const r = cv.getBoundingClientRect();
+  S.mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  updateReadout();
+  schedule();
+});
+
+function endDrag(e) {
+  if (!drag.active) return;
+  drag.active = false;
+  cv.classList.remove("grabbing");
+  try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+}
+cv.addEventListener("pointerup", endDrag);
+cv.addEventListener("pointercancel", endDrag);
+
+cv.addEventListener("wheel", (e) => {
+  if (!S.sel) return;
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k0 = S.view.k || 1;
+  const k1 = Math.min(16, Math.max(0.12, k0 * Math.exp(-e.deltaY * 0.0016)));
+  const g = k1 / k0;
+  S.view = {
+    k: k1,
+    tx: mx - (mx - S.view.tx) * g,
+    ty: my - (my - S.view.ty) * g
+  };
+  S.mouse = { x: mx, y: my };
+  updateReadout();
+  schedule();
+}, { passive: false });
+
+cv.addEventListener("dblclick", () => {
+  fitView();
+  updateReadout();
+  schedule();
+});
+
+window.addEventListener("resize", () => {
+  dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+  fitView();
+  updateReadout();
+  schedule();
+});
+
+/* ---------------- 地图选择 / 底图加载 ---------------- */
+function renderMapButtons() {
+  const box = $("#mapBtns");
+  box.innerHTML = "";
+  if (!S.maps.length) {
+    box.innerHTML = `<span class="badge warn">maps.json 里没有地图</span>`;
+    return;
+  }
+  for (const m of S.maps) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "mapbtn";
+    b.dataset.area = String(m.area_id);
+    b.textContent = m.name;
+    b.title = `area ${m.area_id} · scene ${m.scene_id} · ${m.width}×${m.height}`;
+    if (S.scene != null && m.scene_id === S.scene) b.classList.add("cur");
+    if (S.sel && m.area_id === S.sel.area_id) b.classList.add("on");
+    b.addEventListener("click", () => {
+      S.userPicked = true;
+      S.follow = (S.scene != null && m.scene_id === S.scene);
+      selectMap(m.area_id);
+    });
+    box.appendChild(b);
+  }
+}
+
+function updateMapButtons() {
+  for (const b of document.querySelectorAll("#mapBtns .mapbtn")) {
+    const area = S.sel ? S.sel.area_id : null;
+    const scene = S.scene;
+    const map = S.maps.find((x) => String(x.area_id) === b.dataset.area);
+    b.classList.toggle("on", map && area != null && map.area_id === area);
+    b.classList.toggle("cur", !!(map && scene != null && map.scene_id === scene));
+  }
+}
+
+function selectMap(area) {
+  const m = S.maps.find((x) => x.area_id === area) || null;
+  if (!m) return;
+  S.sel = m;
+  S.selArea = m.area_id;
+  S.hover = null;
+  S.mouse = null;
+  tipEl.hidden = true;
+  fitView();
+  loadImage(m);
+  $("#refVal").textContent = `${m.reference_size[0]}×${m.reference_size[1]}`;
+  updateMapButtons();
+  updateSceneWarn();
+  updateSidebar();
+  updateReadout();
+  schedule();
+}
+
+function loadImage(m) {
+  const token = ++S.imgToken;
+  S.img = null;
+  S.imgOk = false;
+  S.imgFailed = false;
+  updateBaseWarn();
+  const img = new Image();
+  img.onload = () => {
+    if (token !== S.imgToken) return;
+    S.img = img;
+    S.imgOk = true;
+    S.imgFailed = false;
+    updateBaseWarn();
+    schedule();
+    updateSidebar();
+  };
+  img.onerror = () => {
+    if (token !== S.imgToken) return;
+    S.img = null;
+    S.imgOk = false;
+    S.imgFailed = true;
+    updateBaseWarn();
+    schedule();
+    updateSidebar();
+  };
+  img.src = "/api/mapimage?area=" + encodeURIComponent(m.area_id);
+}
+
+function updateBaseWarn() {
+  $("#baseWarn").hidden = !S.imgFailed;
+  $("#fallbackHint").hidden = !S.imgFailed;
+}
+
+/* ---------------- 侧栏 ---------------- */
+function row(k, v, mono) {
+  return `<div class="row"><span class="k">${esc(k)}</span>` +
+    `<span class="v${mono ? " mono" : ""}">${v}</span></div>`;
+}
+
+function updateSidebar() {
+  const m = S.sel;
+  const p = S.player;
+
+  $("#counts").innerHTML =
+    row("奇波", String(S.targets.length)) +
+    row("蛋", String(S.eggs.length)) +
+    row("交互物", String(S.interacts.length)) +
+    row("传送点", String(m && m.waypoints ? m.waypoints.length : 0));
+
+  const sceneName = (() => {
+    if (S.scene == null) return "未知";
+    const hit = S.maps.find((x) => x.scene_id === S.scene);
+    return hit ? `${hit.name}（#${S.scene}）` : `#${S.scene}（未收录）`;
+  })();
+
+  const px = (p && m) ? projFor(m).toRef(p.x, p.z) : null;
+  $("#sceneInfo").innerHTML =
+    row("当前场景", esc(sceneName)) +
+    row("当前底图", m ? esc(m.name) : "—") +
+    row("场景 id", m ? String(m.scene_id) : "—", true) +
+    row("玩家世界", p ? `X ${p.x.toFixed(2)} Z ${p.z.toFixed(2)}` : "—", true) +
+    row("玩家高度", p ? `Y ${p.y.toFixed(2)}` : "—", true) +
+    row("玩家像素", px ? `(${px[0].toFixed(1)}, ${px[1].toFixed(1)})` : "—", true) +
+    row("旋转", m ? `${m.rotation}°` : "—", true);
+
+  $("#dataInfo").innerHTML =
+    row("数据时间", esc(fmtTime(S.dataTime))) +
+    row("轮询", S.auto ? "每 1 秒" : "已暂停") +
+    row("状态", S.online === false
+      ? `<span style="color:var(--red)">离线</span>`
+      : S.error ? esc(S.error) : "正常") +
+    (S.runtime && S.runtime.runtimeState
+      ? row("mod 运行时", S.runtime.runtimeState === "failed"
+          ? `<span style="color:var(--red)">已终止（重启游戏）</span>`
+          : S.runtime.runtimeState === "ok" ? "运行中" : "未知")
+      : "") +
+    row("maps.json", S.meta && S.meta.generated ? esc(S.meta.generated) : "—");
+
+  updateNearestSidebar();
+}
+
+function updateNearestSidebar() {
+  const m = S.sel, p = S.player;
+  const box = $("#nearInfo");
+  if (!m || !m.waypoints || !m.waypoints.length) {
+    box.innerHTML = row("最近", "—");
+    return;
+  }
+  if (!p) {
+    box.innerHTML = row("最近", "无玩家坐标");
+    return;
+  }
+  let best = null;
+  for (const w of m.waypoints) {
+    const d = Math.hypot(w.world[0] - p.x, w.world[2] - p.z);
+    if (!best || d < best.d) best = { w, d };
+  }
+  const dx = best.w.world[0] - p.x, dz = best.w.world[2] - p.z;
+  box.innerHTML =
+    row("名称", esc(best.w.name)) +
+    row("类别", esc(best.w.mark_type_name || best.w.category || "—")) +
+    row("距离", `${fmtDist(best.d)} m`, true) +
+    row("方位", bearing(dx, dz)) +
+    row("worldmap", String(best.w.worldmap_id || "—"), true);
+}
+
+/* ---------------- 数据轮询 ---------------- */
+async function fetchState(name) {
+  const res = await fetch("/api/state?file=" + encodeURIComponent(name), { cache: "no-store" });
+  if (!res.ok) {
+    const err = new Error(`${name} → HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  const text = await res.text();
+  const mt = parseFloat(res.headers.get("X-File-Mtime") || "0");
+  return { text, mtime: isFinite(mt) && mt > 0 ? mt * 1000 : 0 };
+}
+
+/* heartbeat.txt → {session, cycle, ts, state, acct, map} */
+function parseHeartbeat(text) {
+  const out = {};
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = /^#(session|cycle|ts|state|acct|map)=(.+)$/.exec(line.trim());
+    if (m) out[m[1]] = m[2].trim();
+  }
+  out.ts = parseFloat(out.ts || "0");
+  if (!isFinite(out.ts)) out.ts = 0;
+  return out;
+}
+
+async function poll() {
+  if (S.polling) return;
+  S.polling = true;
+  const names = ["targets.txt", "player.txt", "interacts.txt", "eggs.txt", "heartbeat.txt"];
+  try {
+    // 每 5 秒读一次 /api/health：用于区分「mod 运行时被终止」和「只是没数据」。
+    // 运行时 failed 时心跳一定停，只看 is_stale 会让用户以为刷新页面就能恢复。
+    if (!S.healthAt || Date.now() - S.healthAt > 5000) {
+      S.healthAt = Date.now();
+      try {
+        const hr = await fetch("/api/health", { cache: "no-store" });
+        if (hr.ok) S.runtime = await hr.json();
+      } catch (_) { /* 保持上一次结果 */ }
+    }
+    const settled = await Promise.allSettled(names.map(fetchState));
+    let anyOk = false, newest = 0;
+    const got = {};
+    settled.forEach((r, i) => {
+      if (r.status === "fulfilled") {
+        got[names[i]] = r.value;
+        anyOk = true;
+        newest = Math.max(newest, r.value.mtime);
+      }
+    });
+    if (anyOk) {
+      S.online = true;
+      S.error = "";
+    } else {
+      S.online = false;
+      S.error = "状态文件全部不可读";
+    }
+    // 用 heartbeat 的 #ts 判活，而不是「文件可读」
+    if ("heartbeat.txt" in got) {
+      const hb = parseHeartbeat(got["heartbeat.txt"].text);
+      S.heartbeat = hb;
+      const age = hb.ts > 0 ? (Date.now() / 1000 - hb.ts) : null;
+      S.stale = age === null ? true : age > 6;
+      S.hbAge = age;
+    } else {
+      S.heartbeat = null;
+      S.stale = true;
+      S.hbAge = null;
+    }
+
+    if ("targets.txt" in got) {
+      const t = parseTargets(got["targets.txt"].text);
+      S.targets = t.list;
+      S.acct = t.acct;
+      if (t.scene !== S.scene) {
+        S.scene = t.scene;
+        if (S.follow) {
+          const hit = S.maps.find((x) => x.scene_id === S.scene);
+          if (hit && (!S.sel || S.sel.area_id !== hit.area_id)) selectMap(hit.area_id);
+        }
+        updateMapButtons();
+        updateSidebar();
+      }
+    }
+    if ("player.txt" in got) S.player = parsePlayer(got["player.txt"].text);
+    if ("interacts.txt" in got) S.interacts = parseInteracts(got["interacts.txt"].text);
+    if ("eggs.txt" in got) S.eggs = parseEggs(got["eggs.txt"].text);
+
+    // 记忆库（蛋 / 奇波），键为 acct|map|id
+    try {
+      const libs = await Promise.allSettled([
+        fetch("/api/eggs", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})),
+        fetch("/api/known", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})),
+      ]);
+      S.eggLib = libs[0].status === "fulfilled" && libs[0].value ? libs[0].value : {};
+      S.knownLib = libs[1].status === "fulfilled" && libs[1].value ? libs[1].value : {};
+    } catch (e) {
+      S.eggLib = S.eggLib || {};
+      S.knownLib = S.knownLib || {};
+    }
+
+    if ("player.txt" in got) S.dataTime = got["player.txt"].mtime || newest;
+    else S.dataTime = newest;
+
+    updateSceneWarn();
+    updateSidebar();
+    updateConn();
+    schedule();
+  } finally {
+    S.polling = false;
+  }
+}
+
+function updateSceneWarn() {
+  const el = $("#sceneWarn");
+  if (S.scene == null || !S.sel) { el.hidden = true; return; }
+  if (S.sel.scene_id === S.scene) { el.hidden = true; el.textContent = ""; return; }
+  const nm = (S.maps.find((x) => x.scene_id === S.scene) || {}).name || "未知";
+  el.hidden = false;
+  el.textContent = `当前场景 #${S.scene}（${nm}）≠ 本图 #${S.sel.scene_id}`;
+}
+
+function updateConn() {
+  const el = $("#conn");
+  const rt = S.runtime && S.runtime.runtimeState;
+  if (rt === "failed") {
+    // 生产者已死：刷新/重试都没用，必须重启游戏或重载 mod
+    el.className = "badge err";
+    el.textContent = "MOD 已停止 · 重启游戏";
+    return;
+  }
+  if (S.online === false) {
+    el.className = "badge err";
+    el.textContent = "离线 · 重试中";
+  } else if (S.stale) {
+    // 文件还在但心跳超时 —— 游戏没运行 / mod 停了 / 卡住了
+    el.className = "badge warn";
+    const age = (S.hbAge != null && isFinite(S.hbAge)) ? Math.round(S.hbAge) : null;
+    el.textContent = age != null ? `数据过期 · ${age}s 未更新` : "数据过期";
+  } else if (S.online === true) {
+    el.className = "badge ok";
+    el.textContent = "已连接";
+  } else {
+    el.className = "badge";
+    el.textContent = "连接中…";
+  }
+}
+
+function setAuto(on) {
+  S.auto = !!on;
+  $("#autoChk").checked = S.auto;
+  if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = 0; }
+  if (S.auto) S.pollTimer = setInterval(poll, 1000);
+  updateSidebar();
+}
+
+async function loadMaps() {
+  try {
+    const res = await fetch("/api/maps", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const payload = await res.json();
+    S.meta = payload;
+    S.maps = Array.isArray(payload.maps) ? payload.maps.filter((m) => m && m.area_id != null) : [];
+  } catch (err) {
+    S.maps = [];
+    S.meta = null;
+    S.error = "maps.json 加载失败: " + (err.message || err);
+  }
+  renderMapButtons();
+  const first = S.maps.find((m) => S.scene != null && m.scene_id === S.scene) || S.maps[0];
+  if (first) selectMap(first.area_id);
+  else { updateSidebar(); schedule(); }
+}
+
+/* ---------------- 启动 ---------------- */
+$("#btnRefresh").addEventListener("click", () => { poll(); });
+$("#autoChk").addEventListener("change", (e) => setAuto(e.target.checked));
+
+(function boot() {
+  setAuto(true);
+  loadMaps().then(() => {
+    const [rw, rh] = S.sel ? S.sel.reference_size : [0, 0];
+    $("#refVal").textContent = S.sel ? `${rw}×${rh}` : "—";
+    poll();
+  });
+})();
+</script>
+</body>
+</html>

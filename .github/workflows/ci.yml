@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # windows-latest 默认控制台是 cp1252，打印中文会 UnicodeEncodeError
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 语法编译
+        run: >
+          python -m py_compile
+          kibo-tool/kibo_ui.py
+          kibo-tool/kibo_tool.py
+          tools/webcore.py
+          tools/map_server.py
+          tools/check_state.py
+          tools/selftest.py
+          tools/mapdata.py
+
+      - name: 离线自测（52 项）
+        run: python tools/selftest.py
+
+      - name: 契约校验（正式 fixture，0 错误 0 警告）
+        run: python tools/check_state.py --state fixtures/state --quiet
+
+      - name: 对外边界检查
+        shell: pwsh
+        run: |
+          $bad = @('docs/board.json','docs/bugs.json','docs/kb','tools/board.py',
+                   'tools/board_server.py','tools/README.md','docs/mapdata/images')
+          foreach ($p in $bad) {
+            if (Test-Path $p) { throw "内部内容/游戏资源不应出现在公开仓库: $p" }
+          }
+          $bin = Get-ChildItem -Recurse -File -Include *.exe,*.dll,*.zip -ErrorAction SilentlyContinue
+          if ($bin) { throw ("仓库里不允许有二进制产物: " + ($bin.Name -join ', ')) }
+          # 用拼接避免这条检查把自己的模式文本也当成命中
+          $sep = [IO.Path]::DirectorySeparatorChar
+          $pathPattern = 'C:' + $sep + 'Users' + $sep
+          $hits = Get-ChildItem -Recurse -File -Include *.py,*.md,*.json,*.yml,*.yaml,*.ps1,*.lua,*.cmd |
+                  Select-String -Pattern $pathPattern -SimpleMatch
+          if ($hits) { throw ("发现本机用户路径: " + (($hits | ForEach-Object { $_.Path }) -join ', ')) }
+          Write-Host 'boundary check: ok'

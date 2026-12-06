@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私密）
+    url: https://github.com/ZhuiLanMin/AzurLua-KIBO/security/advisories/new
+    about: 请勿用公开 issue 报告安全问题
+  - name: 使用说明 / 错误码
+    url: https://github.com/ZhuiLanMin/AzurLua-KIBO/blob/main/使用说明.md
+    about: 安装、配置、错误码速查都在这里

@@ -1,0 +1,67 @@
+name: Bug 报告
+description: 报告可复现的问题（请先看「使用说明」的错误码表）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量按错误码自查一次：`使用说明.md` 文末的「错误码速查」。
+        **请先脱敏**：日志/状态文件里可能包含游戏账号 UID、会话 id、坐标，贴之前请替换掉。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 发行包版本 + 构建清单里的 buildId（`RELEASE-MANIFEST*.txt`）
+      placeholder: "1.0.2 / buildId 20261206-1000"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      description: Windows 版本、游戏版本、AzurLua 版本
+      placeholder: "Windows 11 26200 / 游戏 1.0.2.2 / AzurLua 0.2.19"
+    validations:
+      required: true
+  - type: input
+    id: errorcode
+    attributes:
+      label: 错误码（如有）
+      description: 界面弹窗/提示条上的 E-xxx
+      placeholder: "E-107"
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 发生了什么，预期是什么
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动到出问题的最短步骤
+      placeholder: |
+        1. 进入新芽山谷
+        2. 点「扫描建库」
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与状态文件（脱敏后）
+      description: |
+        - 游戏日志末尾：`<AzurLua>\logs\azlua-<pid>.log` 最后 50 行
+        - `<AzurLua>\state\kibo.hudrange\` 下的 `heartbeat.txt` / `scan-progress.txt` / `scan-done.txt`
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 已阅读 `使用说明.md` 的「错误码速查」
+          required: true
+        - label: 已脱敏（账号 UID / 会话 id / 坐标）
+          required: true

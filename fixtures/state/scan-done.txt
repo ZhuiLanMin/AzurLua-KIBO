@@ -1,0 +1,12 @@
+finished_at=1700000000
+eggs=1
+elapsed=20.0
+ok=1
+units=6167
+acct=1000000001
+map=100
+scan_id=1700000000-1000
+complete=1
+truncated=0
+aoi_applied=1
+restore_ok=1

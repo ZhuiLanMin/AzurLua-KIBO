@@ -1,0 +1,62 @@
+# ---- 构建产物 ----
+dist/
+build/
+kibo-tool/dist/
+kibo-tool/build-tools/
+dist/server/
+*.spec
+
+# ---- 可执行 / 压缩产物 ----
+*.exe
+*.dll
+*.zip
+*.7z
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- 运行时数据（绝不入库）----
+state/
+logs/
+*.log
+known.json
+eggs.json
+eggs.json.bak-*
+known.json.bak-*
+scan-*.txt
+heartbeat.txt
+targets.txt
+interacts.txt
+items.txt
+player.txt
+units*.txt
+radar*.txt
+tips-trace*.log
+
+# ---- 本机配置 ----
+server-config.json
+.env
+.env.*
+
+# ---- 游戏资源（版权归游戏方，不入库）----
+docs/mapdata/images/
+*.jpg
+*.jpeg
+*.png
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ---- fixtures 是脱敏样本，必须入库（覆盖上面的运行时文件规则）----
+!fixtures/
+!fixtures/**

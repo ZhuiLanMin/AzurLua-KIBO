@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "title": "奇波提示 / 扫描 / AOI / 雷达",
+  "description": "扩大特殊奇波的世界内提示距离、扫描判定半径与 AOI 可见范围，并在状态栏输出奇波与蛋的方位雷达。填 0 或 100 表示该项不修改。",
+  "fields": [
+    {
+      "key": "range_m",
+      "type": "integer",
+      "label": "提示范围（米）",
+      "description": "特殊奇波 HUD 圈提示的距离。游戏原值约 35 米，本模组默认 5000。",
+      "min": 50,
+      "max": 50000,
+      "step": 50,
+      "default": 5000
+    },
+    {
+      "key": "hud_m",
+      "type": "integer",
+      "label": "HUD 近处隐藏半径（米）",
+      "description": "小于这个距离的目标不显示 HUD 图标（避免脚下图标糊屏）。默认 0 = 不修改，沿用游戏原值。注意：这不是最远显示距离，远处目标由 range_m 控制。",
+      "min": 0,
+      "max": 5000,
+      "step": 10,
+      "default": 0
+    },
+    {
+      "key": "scan_m",
+      "type": "integer",
+      "label": "扫描范围（米）",
+      "description": "扫描判定的实际半径（ScanManager 的有效扫描距离）。游戏原值 100，本模组默认 500。填 0 表示不修改。软上限 20000 米：超过会 clamp 到 20000，并在加载器日志里告警（不静默截断）。",
+      "min": 0,
+      "max": 20000,
+      "step": 50,
+      "default": 500
+    },
+    {
+      "key": "aoi_pct",
+      "type": "integer",
+      "label": "AOI 可见范围（%）",
+      "description": "世界对象的加载与可见范围缩放，100 为原样，最高 2000（20 倍）。建议日常保持 650%（约 500 米覆盖），不要常驻超大范围；一键建库会临时放大到 2000%，结束后自动还原。软上限 2000%，超过会 clamp 到 2000 并在加载器日志里告警。",
+      "min": 100,
+      "max": 2000,
+      "step": 50,
+      "default": 650
+    },
+    {
+      "key": "scan_once",
+      "type": "integer",
+      "label": "一键建库（临时 20 倍 AOI 扫描）",
+      "description": "设为 1 并重载也能触发；游戏内按 F9（scan_key）更直接。触发后 mod 会把 AOI 临时放大到 2000% 扫描约 20 秒，收集蛋并写 scan-progress.txt / scan-eggs.txt / scan-done.txt，结束后自动恢复 AOI。完成后请把本项改回 0（否则重载会再次触发）；扫描期间允许卡顿，AOI 会临时变大。",
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "default": 0
+    },
+    {
+      "key": "scan_key",
+      "type": "integer",
+      "label": "建库热键（VK 码）",
+      "description": "游戏内按一次即开始扫描建库。默认 120（F9）；0 表示禁用热键。仅在游戏窗口聚焦时有效（key_down 只读前台窗口），扫描进行中重复按会被忽略；热键与上面的 scan_once=1 共用同一套流程。",
+      "min": 0,
+      "max": 255,
+      "step": 1,
+      "default": 120
+    },
+    {
+      "key": "egg_radar",
+      "type": "checkbox",
+      "label": "蛋雷达",
+      "description": "在状态栏显示最近的奇波蛋位置与距离。",
+      "default": true
+    },
+    {
+      "key": "radar_max_m",
+      "type": "integer",
+      "label": "雷达显示上限（米）",
+      "description": "超过这个距离的目标不在雷达上显示，避免远处噪声。",
+      "min": 50,
+      "max": 2000,
+      "step": 50,
+      "default": 600
+    },
+    {
+      "key": "verify_ids",
+      "type": "text",
+      "label": "待验目标 ID",
+      "description": "逗号分隔的 WorldMapId。填进来的目标会置顶显示并标注「待验」，用于临时验证怀疑对象。留空则全部按距离排序。",
+      "default": ""
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+# 本项目是 Windows 工具链（PowerShell 5.1 / .cmd / Lua / Python 混排），
+# 不做行尾归一化：仓库里存的就是文件的真实字节（含 BOM 与 CRLF），
+# 避免 Git 属性与 GitHub API 提交之间产生"看起来改了但其实只是换行"的差异。
+* -text

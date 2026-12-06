@@ -1,0 +1,4 @@
+{
+  "_comment": "留空 = 自动探测 AzurLua 安装位置（任意盘符 / 任意目录名）。只有在自动探测失败（GUI 顶部出现 E-101）时才需要填：state_dir 指向 <AzurLua>\\state\\kibo.hudrange，或直接在 GUI 左下角点「路径」选一次。环境变量 KIBO_STATE 优先级最高。",
+  "state_dir": ""
+}
