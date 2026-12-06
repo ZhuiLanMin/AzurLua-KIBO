@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     把 tools\map_server.py 打成 kibo-server.exe，并出具独立构建清单与冒烟测试。
@@ -109,8 +109,8 @@ if (-not $SkipSmoke) {
     $savedState = $null
     try {
         # 冒烟环境：exe 在 dist\server，docs 在仓库根，用 KIBO_DOCS 指过去。
-        # TEMP 必须给长路径：某些机器 %TEMP% 是 8.3 短名（形如 <用户目录>~1\...），
-        # PyInstaller onefile 的 bootloader 在短路径下会报 "Could not create temporary directory"。
+        # TEMP 必须给长路径：本机 %TEMP% 是 8.3 短名（C:\Users\<用户>~1\...），
+        # PyInstaller onefile 的 bootloader 在这个路径下报 "Could not create temporary directory"。
         $smokeTmp = Join-Path $WorkDir 'temp'
         if (-not (Test-Path -LiteralPath $smokeTmp)) { New-Item -ItemType Directory -Path $smokeTmp -Force | Out-Null }
         # 冒烟环境要和发行包一致：只有 map.html + mapdata，没有 board.json。
