@@ -38,7 +38,9 @@
 - 正式 fixture 与 legacy fixture 分离，契约校验 0 警告；
 - Server 冒烟新增 `/api/board` 必须 404 的回归断言；
 - `docs/CONTRACT.md` 角色表按现行实现重写（Lua / GUI / Server / Frontend / Checker / Build）；
-- 对外文档与 fixtures 全部脱敏（不含真实账号 / 会话 id）。
+- 对外文档与 fixtures 全部脱敏（不含真实账号 / 会话 id）；
+- **随包示例数据改为虚构样本**：`fixtures/` 与契约示例不再使用真实 unitId 与世界坐标，
+  统一为 `99xxxx` 号段、玩家固定在 `(100,100)`；`使用说明.md` 新增「关于数据与隐私」一节。
 
 ## 1.0.1 — 2026-12-05
 
