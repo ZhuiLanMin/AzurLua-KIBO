@@ -1,0 +1,803 @@
+{
+  "version": 1,
+  "generated": "2026-12-04",
+  "source": "bundled",
+  "maps": [
+    {
+      "area_id": 100000,
+      "scene_id": 100,
+      "name": "新芽山谷",
+      "width": 8192,
+      "height": 8192,
+      "reference_size": [
+        1536,
+        1536
+      ],
+      "scene_size": [
+        2100.0,
+        2100.0
+      ],
+      "offset": [
+        11.0,
+        -44.0
+      ],
+      "rotation": 0.0,
+      "image": "images/100000.jpg",
+      "waypoints": [
+        {
+          "id": 1000001,
+          "name": "狼嚎平原·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200128,
+          "world": [
+            -227.322,
+            137.31,
+            -602.819
+          ],
+          "pixel": [
+            3166.32,
+            6275.93
+          ]
+        },
+        {
+          "id": 1000002,
+          "name": "倚风林地·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200129,
+          "world": [
+            294.741,
+            144.767,
+            -347.958
+          ],
+          "pixel": [
+            5202.86,
+            5281.73
+          ]
+        },
+        {
+          "id": 1000003,
+          "name": "雾叶密林·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200130,
+          "world": [
+            -396.04,
+            166.21,
+            -57.11
+          ],
+          "pixel": [
+            2508.16,
+            4147.14
+          ]
+        },
+        {
+          "id": 1000004,
+          "name": "缘岩山地·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200131,
+          "world": [
+            443.442,
+            105.171,
+            -106.851
+          ],
+          "pixel": [
+            5782.94,
+            4341.18
+          ]
+        },
+        {
+          "id": 1000005,
+          "name": "迹影崖谷·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200738,
+          "world": [
+            -69.121,
+            128.74,
+            456.501
+          ],
+          "pixel": [
+            3783.45,
+            2143.57
+          ]
+        },
+        {
+          "id": 1000011,
+          "name": "灰石遗迹·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 201037,
+          "world": [
+            -355.96,
+            105.639,
+            -340.85
+          ],
+          "pixel": [
+            2664.51,
+            5254.0
+          ]
+        },
+        {
+          "id": 1000012,
+          "name": "残迹深涧·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 201074,
+          "world": [
+            -19.07,
+            121.356,
+            -591.02
+          ],
+          "pixel": [
+            3978.7,
+            6229.9
+          ]
+        },
+        {
+          "id": 1000013,
+          "name": "沐风小径·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 201075,
+          "world": [
+            103.171,
+            151.099,
+            -334.704
+          ],
+          "pixel": [
+            4455.55,
+            5230.02
+          ]
+        },
+        {
+          "id": 1000014,
+          "name": "风障山坞·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 201076,
+          "world": [
+            356.8,
+            178.657,
+            26.64
+          ],
+          "pixel": [
+            5444.95,
+            3820.44
+          ]
+        },
+        {
+          "id": 1000015,
+          "name": "唤雷遗迹·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 201077,
+          "world": [
+            122.95,
+            102.78,
+            515.04
+          ],
+          "pixel": [
+            4532.71,
+            1915.21
+          ]
+        },
+        {
+          "id": 1000016,
+          "name": "帝那图姆·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 201078,
+          "world": [
+            -409.62,
+            104.773,
+            381.16
+          ],
+          "pixel": [
+            2455.18,
+            2437.47
+          ]
+        },
+        {
+          "id": 1000017,
+          "name": "幽湾白陵·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 3600775,
+          "world": [
+            -47.93,
+            109.443,
+            733.08
+          ],
+          "pixel": [
+            3866.12,
+            1064.65
+          ]
+        },
+        {
+          "id": 1000100,
+          "name": "夏露露村",
+          "category": "cross_map_transfer",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 201067,
+          "world": [
+            -124.6,
+            200.0,
+            -1016.9
+          ],
+          "pixel": [
+            3567.03,
+            7891.24
+          ]
+        },
+        {
+          "id": 1000101,
+          "name": "弗利斯城邦",
+          "category": "cross_map_transfer",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 201035,
+          "world": [
+            289.65,
+            204.378,
+            -683.8
+          ],
+          "pixel": [
+            5183.0,
+            6591.83
+          ]
+        },
+        {
+          "id": 100101,
+          "name": "日渡尘影·日渡塔遗迹",
+          "category": "abyss_tower",
+          "mark_type_name": "日度尘影·日渡塔遗迹",
+          "worldmap_id": 1500125,
+          "world": [
+            580.79,
+            111.26,
+            12.26
+          ],
+          "pixel": [
+            6318.72,
+            3876.53
+          ]
+        },
+        {
+          "id": 1001001,
+          "name": "巨刺凶鸟",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200509,
+          "world": [
+            207.2,
+            275.31,
+            168.6
+          ],
+          "pixel": [
+            4861.37,
+            3266.66
+          ]
+        },
+        {
+          "id": 1001002,
+          "name": "铁鬃霸主",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200507,
+          "world": [
+            -154.11,
+            103.613,
+            -326.54
+          ],
+          "pixel": [
+            3451.91,
+            5198.18
+          ]
+        },
+        {
+          "id": 1001003,
+          "name": "角斗蜥",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200585,
+          "world": [
+            92.286,
+            133.338,
+            -477.743
+          ],
+          "pixel": [
+            4413.09,
+            5788.01
+          ]
+        },
+        {
+          "id": 1001004,
+          "name": "森彩灵蝶",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200508,
+          "world": [
+            -301.52,
+            157.443,
+            167.34
+          ],
+          "pixel": [
+            2876.87,
+            3271.57
+          ]
+        },
+        {
+          "id": 1001005,
+          "name": "怯影之翼",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200965,
+          "world": [
+            -700.0,
+            101.538,
+            196.0
+          ],
+          "pixel": [
+            1322.42,
+            3159.77
+          ]
+        }
+      ]
+    },
+    {
+      "area_id": 101000,
+      "scene_id": 101,
+      "name": "弗利斯城邦",
+      "width": 8192,
+      "height": 8192,
+      "reference_size": [
+        1536,
+        1536
+      ],
+      "scene_size": [
+        2500.0,
+        2500.0
+      ],
+      "offset": [
+        600.0,
+        600.0
+      ],
+      "rotation": 0.0,
+      "image": "images/101000.jpg",
+      "waypoints": [
+        {
+          "id": 1010002,
+          "name": "融冬湖·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200280,
+          "world": [
+            430.802,
+            241.165,
+            1220.713
+          ],
+          "pixel": [
+            3541.57,
+            2062.05
+          ]
+        },
+        {
+          "id": 1010003,
+          "name": "弗利斯城·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200283,
+          "world": [
+            240.78,
+            246.7,
+            811.93
+          ],
+          "pixel": [
+            2918.91,
+            3401.55
+          ]
+        },
+        {
+          "id": 1010004,
+          "name": "迷迹森林·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200370,
+          "world": [
+            97.63,
+            254.27,
+            313.72
+          ],
+          "pixel": [
+            2449.83,
+            5034.08
+          ]
+        },
+        {
+          "id": 1010005,
+          "name": "终战之痕·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200371,
+          "world": [
+            648.8,
+            243.911,
+            90.41
+          ],
+          "pixel": [
+            4255.91,
+            5765.82
+          ]
+        },
+        {
+          "id": 1010001,
+          "name": "贡多洛镇·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400282,
+          "world": [
+            648.93,
+            204.56,
+            574.6
+          ],
+          "pixel": [
+            4256.33,
+            4179.23
+          ]
+        },
+        {
+          "id": 1010006,
+          "name": "护林员之家·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400283,
+          "world": [
+            19.893,
+            241.688,
+            1227.058
+          ],
+          "pixel": [
+            2195.11,
+            2041.26
+          ]
+        },
+        {
+          "id": 1010007,
+          "name": "缤纷巡游团·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400284,
+          "world": [
+            -33.876,
+            235.667,
+            630.741
+          ],
+          "pixel": [
+            2018.92,
+            3995.27
+          ]
+        },
+        {
+          "id": 1010008,
+          "name": "花林幽境·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400285,
+          "world": [
+            -144.141,
+            249.391,
+            89.094
+          ],
+          "pixel": [
+            1657.6,
+            5770.14
+          ]
+        },
+        {
+          "id": 1010009,
+          "name": "壬阳关·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400286,
+          "world": [
+            916.795,
+            245.178,
+            -115.852
+          ],
+          "pixel": [
+            5134.07,
+            6441.7
+          ]
+        },
+        {
+          "id": 1010010,
+          "name": "执言者祭坛·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400287,
+          "world": [
+            676.504,
+            289.595,
+            1092.358
+          ],
+          "pixel": [
+            4346.69,
+            2482.64
+          ]
+        },
+        {
+          "id": 1010011,
+          "name": "融冬飞瀑·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400288,
+          "world": [
+            395.66,
+            241.999,
+            1454.79
+          ],
+          "pixel": [
+            3426.42,
+            1295.02
+          ]
+        },
+        {
+          "id": 1010012,
+          "name": "瀑布湖·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 400289,
+          "world": [
+            368.742,
+            235.132,
+            -155.982
+          ],
+          "pixel": [
+            3338.21,
+            6573.2
+          ]
+        },
+        {
+          "id": 1010014,
+          "name": "丰饶谷地·简易节点",
+          "category": "sub_transfer_node",
+          "mark_type_name": "简易节点",
+          "worldmap_id": 2500143,
+          "world": [
+            -133.79,
+            326.584,
+            1077.22
+          ],
+          "pixel": [
+            1691.52,
+            2532.25
+          ]
+        },
+        {
+          "id": 1010013,
+          "name": "委托·弗利斯城邦",
+          "category": "commission",
+          "mark_type_name": "地区委托",
+          "worldmap_id": 400399,
+          "world": [
+            259.77,
+            242.71,
+            778.623
+          ],
+          "pixel": [
+            2981.13,
+            3510.69
+          ]
+        },
+        {
+          "id": 1011001,
+          "name": "雷冠牦",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200293,
+          "world": [
+            980.685,
+            176.24,
+            1595.889
+          ],
+          "pixel": [
+            5343.43,
+            832.67
+          ]
+        },
+        {
+          "id": 1011004,
+          "name": "炎鬃霸主",
+          "category": "boss",
+          "mark_type_name": "强敌挑战",
+          "worldmap_id": 200397,
+          "world": [
+            551.7,
+            232.71,
+            115.1
+          ],
+          "pixel": [
+            3937.73,
+            5684.92
+          ]
+        },
+        {
+          "id": 1011002,
+          "name": "幻域兽·柯瑞夏",
+          "category": "mythical_boss",
+          "mark_type_name": "幻域兽挑战",
+          "worldmap_id": 200408,
+          "world": [
+            347.4,
+            210.278,
+            435.09
+          ],
+          "pixel": [
+            3268.28,
+            4636.38
+          ]
+        },
+        {
+          "id": 1011003,
+          "name": "幻域兽·阿玛尔蒂亚",
+          "category": "mythical_boss",
+          "mark_type_name": "幻域兽挑战",
+          "worldmap_id": 200409,
+          "world": [
+            1344.2,
+            171.589,
+            1415.5
+          ],
+          "pixel": [
+            6534.59,
+            1423.77
+          ]
+        }
+      ]
+    },
+    {
+      "area_id": 200000,
+      "scene_id": 200,
+      "name": "夏露露村",
+      "width": 2048,
+      "height": 2048,
+      "reference_size": [
+        1536,
+        1536
+      ],
+      "scene_size": [
+        350.0,
+        350.0
+      ],
+      "offset": [
+        20.0,
+        -2.2894
+      ],
+      "rotation": 180.0,
+      "image": "images/200000.jpg",
+      "waypoints": [
+        {
+          "id": 2000001,
+          "name": "夏露露村·星脉节点",
+          "category": "transfer_node",
+          "mark_type_name": "星脉节点",
+          "worldmap_id": 200006,
+          "world": [
+            -29.11,
+            22.51,
+            -61.35
+          ],
+          "pixel": [
+            1311.36,
+            678.41
+          ]
+        },
+        {
+          "id": 2005003,
+          "name": "委托·夏露露村",
+          "category": "commission",
+          "mark_type_name": "地区委托",
+          "worldmap_id": 200008,
+          "world": [
+            15.273,
+            17.393,
+            28.798
+          ],
+          "pixel": [
+            1051.66,
+            1205.91
+          ]
+        }
+      ]
+    },
+    {
+      "area_id": 701001,
+      "scene_id": 701,
+      "name": "家园",
+      "width": 8192,
+      "height": 8192,
+      "reference_size": [
+        1536,
+        1536
+      ],
+      "scene_size": [
+        700.0,
+        700.0
+      ],
+      "offset": [
+        0.0,
+        0.0
+      ],
+      "rotation": 90.0,
+      "image": "images/701001.jpg",
+      "waypoints": [
+        {
+          "id": 70103,
+          "name": "牧场",
+          "category": "home_roadsign",
+          "mark_type_name": "家园路牌传送",
+          "worldmap_id": 200003,
+          "world": [
+            -19.815,
+            100.175,
+            -54.065
+          ],
+          "pixel": [
+            3463.29,
+            3864.11
+          ]
+        },
+        {
+          "id": 70104,
+          "name": "主宅",
+          "category": "home_roadsign",
+          "mark_type_name": "家园路牌传送",
+          "worldmap_id": 200004,
+          "world": [
+            -70.659,
+            100.172,
+            3.857
+          ],
+          "pixel": [
+            4141.14,
+            3269.09
+          ]
+        },
+        {
+          "id": 70105,
+          "name": "景观区",
+          "category": "home_roadsign",
+          "mark_type_name": "家园路牌传送",
+          "worldmap_id": 200005,
+          "world": [
+            82.2,
+            99.74,
+            -4.795
+          ],
+          "pixel": [
+            4039.88,
+            5057.97
+          ]
+        },
+        {
+          "id": 70106,
+          "name": "中央广场",
+          "category": "home_roadsign",
+          "mark_type_name": "家园路牌传送",
+          "worldmap_id": 200002,
+          "world": [
+            -4.0,
+            99.94,
+            13.39
+          ],
+          "pixel": [
+            4252.7,
+            4049.19
+          ]
+        }
+      ]
+    }
+  ]
+}

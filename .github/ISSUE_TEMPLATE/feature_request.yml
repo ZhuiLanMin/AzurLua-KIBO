@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提一个符合项目定位（每日奇波/蛋清理）的建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这个项目的定位很小：**每天把刷新出来的奇波和蛋清掉**。
+        与「长期探索进度」「全图鉴」「自动打怪」相关的需求大概率不会被接受。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的场景
+      description: 现在怎么做、哪里不方便
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望怎么解决
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 替代方案 / 已尝试过的办法
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 范围确认
+      options:
+        - label: 这个建议与「每日奇波/蛋清理」直接相关
+          required: true
