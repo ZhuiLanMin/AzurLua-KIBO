@@ -14,7 +14,7 @@
     GET /api/health                 -> 存活 + 状态目录名 + 契约版本
     GET /api/maps                   -> docs/mapdata/maps.json（缺失返回空地图表）
     GET /api/state?file=player.txt  -> 游戏状态目录里的文本（CONTRACT 白名单，硬锁目录）
-    GET /api/eggs /api/known        -> 记忆库 JSON（损坏返回 500，不伪装成空库）
+    GET /api/eggs /api/known /api/chests-opened -> 记忆库 JSON（损坏返回 500，不伪装成空库）
     GET /api/mapimage?area=100000   -> ok-ap 的底图二进制（路径必须在资产根内）
 """
 
@@ -49,7 +49,7 @@ def _base_dir() -> Path:
 ROOT_DIR = _base_dir()
 # 与 docs/CONTRACT.md、tools/check_state.py 的 CONTRACT_VERSION 必须一致。
 # selftest.py 会读这几个文件比对，改一处忘改另一处会被测试抓出来。
-CONTRACT_VERSION = "1.5"
+CONTRACT_VERSION = "2.6"
 
 # KIBO_DOCS：显式指定 docs 目录（打包后的 exe 不在包根时用它，冒烟测试也用它）
 _ENV_DOCS = os.environ.get("KIBO_DOCS", "").strip()
@@ -93,6 +93,12 @@ STATE_FILES = (
     "player.txt",
     "units.txt",
     "eggs.txt",
+    "chests.txt",       # 当前 AOI 内的紫色宝箱（实时）
+    "chests-opened.txt",# 已开启的宝箱（实体消失 + 玩家在交互距离内）
+    "chests-opened.json",  # GUI 持久化的已开启宝箱（跨 mod 重载/重启）
+    "chest-index.json",    # GUI 持久化的全图宝箱点位索引（跨 mod 重载/重启）
+    "snapshot.txt",     # 采集快照有效性声明（1.8：valid/invalid + reason）
+    "scan-chests.txt",  # 扫描建库得到的全图紫色宝箱清单
     "radar.txt",
     "heartbeat.txt",   # 会话/周期/心跳，地图判活用
     "known.json",
@@ -699,10 +705,13 @@ class BaseHandler(BaseHTTPRequestHandler):
                 },
             )
 
-        # ---- 全图视图：记忆库（蛋 / 奇波），键为 acct|map|id
-        if path in ("/api/eggs", "/api/known"):
+        # ---- 全图视图：记忆库（蛋 / 奇波 / 宝箱点位索引），键为 acct|map|id 或 acct|map|x,z
+        if path in ("/api/eggs", "/api/known", "/api/chests-opened", "/api/chest-index"):
             self._require(method, "GET")
-            name = "eggs.json" if path == "/api/eggs" else "known.json"
+            name = {"/api/eggs": "eggs.json",
+                    "/api/known": "known.json",
+                    "/api/chests-opened": "chests-opened.json",
+                    "/api/chest-index": "chest-index.json"}[path]
             if STATE_DIR is None:
                 return self._send_json(200, {})
             target = STATE_DIR / name

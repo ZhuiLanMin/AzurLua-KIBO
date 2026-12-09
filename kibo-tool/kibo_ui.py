@@ -35,6 +35,8 @@ C = {
     "blue_soft": "#1c334d",
     "red": "#ef8585",
     "red_soft": "#46282e",
+    "purple": "#b98cff",
+    "purple_soft": "#2e2247",
     "white": "#ffffff",
 }
 
@@ -49,8 +51,8 @@ FONT_TINY = ("Microsoft YaHei UI", 7)
 RADIUS = 8
 RADIUS_SM = 6
 
-# 整体尺度：默认窗口 374x740（字体放大后略增高度）
-WIN_W, WIN_H = 374, 740
+# 整体尺度：默认窗口 374x860（加了宝箱面板，去掉追踪筛选后收紧）
+WIN_W, WIN_H = 374, 872
 MIN_W, MIN_H = 306, 430
 
 
@@ -269,14 +271,15 @@ class KiboRedesign:
     """A compact, resizable, always-on-top daily cleanup assistant window."""
 
     SCAN_CONFIRM_TEXT = (
-        "扫描建库会重新采集当前账号、当前地图的蛋列表。\n\n"
+        "扫描建库会重新采集当前账号、当前地图的蛋列表，并顺带记录全图的紫色宝箱点位。\n\n"
         "建议先进入需要清理的地图/区域再开始。扫描期间请避免切换账号或地图。\n"
-        "扫描完成后会校验 Mod 返回状态；失败或空结果不会自动覆盖已有蛋库。"
+        "扫描完成后会校验 Mod 返回状态；失败或空结果不会自动覆盖已有蛋库。\n"
+        "紫色宝箱点位是累积的：多次扫描只增不减，因此单次没扫到的远处宝箱不会丢。"
     )
     PHASE_LABEL = {
         "scanning": "扫描中",
         "settling": "等待场景加载",
-        "collecting": "采集蛋坐标",
+        "collecting": "采集蛋与宝箱坐标",
         "restoring": "恢复游戏参数",
         "done": "完成",
         "aborted": "已中断",
@@ -284,7 +287,7 @@ class KiboRedesign:
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Kibo 1.0.3 · Daily Cleanup")
+        self.root.title("Kibo 1.0.4 · Daily Cleanup")
         self.root.overrideredirect(True)
         self.root.configure(bg=C["bg"])
         self.root.attributes("-topmost", True)
@@ -301,8 +304,6 @@ class KiboRedesign:
             pass
         self.acct_labels: dict[str, str] = {}
         self.cfg = core.load_config()
-        self.track_kibo = list(self.cfg.get("track", {}).get("kibo_ids", []))
-        self.track_var = tk.StringVar(value=",".join(str(x) for x in self.track_kibo))
         self.show_eggs_var = tk.BooleanVar(value=True)
         self.top_var = tk.BooleanVar(value=True)
         self.alpha_var = tk.DoubleVar(value=core.DEFAULT_ALPHA)
@@ -325,6 +326,15 @@ class KiboRedesign:
         self._egg_data = None
         self._egg_sync_at = 0.0
         self._egg_prune_note = ""
+        # 跨周期清理 known 的留底标记与最近一次清理条数
+        self._known_stale_bak = None
+        self.known_stale_n = 0
+        self._egg_stale_bak = None
+        self.egg_stale_n = 0
+        # 宝箱「20 米内连续几轮都看不到」的计数（键是 "x,z"）
+        self._chest_gone = {}
+        # 最近一次「为什么不判已消失」（诊断用）
+        self._chest_gone_why = ""
 
         # Keep the existing scan_once INI trigger and scan status files.
         self.scanning = False
@@ -359,6 +369,29 @@ class KiboRedesign:
             except Exception:
                 pass
         self.root.after(250, self.refresh)
+        # 诊断钩子：KIBO_AUTO_SCAN=<秒> 时，启动 N 秒后自动走一次「扫描建库」按钮的
+        # 同一段逻辑（_begin_scan）。用来在真实 exe 进程里复现按钮路径的问题，
+        # 正常双击启动不会触发（环境变量不设就不生效）。
+        _auto = os.environ.get("KIBO_AUTO_SCAN", "").strip()
+        if _auto:
+            try:
+                _delay = int(float(_auto) * 1000)
+                self.root.after(_delay, self._auto_scan_probe)
+            except Exception:
+                pass
+
+    def _auto_scan_probe(self):
+        try:
+            self._begin_scan()
+        except Exception as exc:
+            try:
+                with open(os.path.join(core.STATE or ".", "gui-ini.log"),
+                          "a", encoding="utf-8") as f:
+                    f.write("%s auto_scan EXCEPTION %s: %s\n"
+                            % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                               type(exc).__name__, exc))
+            except Exception:
+                pass
 
     # ----------------------------- visual helpers -------------------------
     def _label(self, parent, text="", *, fg=None, bg=None, font=FONT, **kwargs):
@@ -471,10 +504,11 @@ class KiboRedesign:
 
         # Two quick counters.
         stats = tk.Frame(self.body, bg=C["bg"])
-        stats.pack(fill="x", padx=8, pady=(0, 1))
+        stats.pack(fill="x", padx=8, pady=(3, 3))
         self.stats_frame = stats
         self.kibo_stat = self._stat_card(stats, "特殊奇波", "—", C["gold"], 0)
         self.egg_stat = self._stat_card(stats, "待清理蛋", "—", C["green"], 1)
+        self.chest_stat = self._stat_card(stats, "紫色宝箱", "—", C["purple"], 2)
 
         # Scan card.
         _, scan = self._card(self.body, padx=9, pady=7)
@@ -485,7 +519,7 @@ class KiboRedesign:
                                     fill=C["gold_soft"], fg=C["gold"],
                                     font=FONT_BOLD, active="#6b552b")
         self.btn_scan.pack(side="right")
-        self.scan_status = self._label(scan, "采集当前场景蛋，更新本地图待清理列表",
+        self.scan_status = self._label(scan, "采集当前场景的蛋与紫色宝箱，更新本地图列表",
                                        fg=C["muted"], font=FONT_SMALL, anchor="w")
         self.scan_status.pack(fill="x", pady=(5, 3))
         self.scan_canvas = tk.Canvas(scan, height=4, bg=C["field"],
@@ -512,8 +546,8 @@ class KiboRedesign:
         # 否则数据整理出来了也画不出来（旧版 3 行却提示「最近 4 只」）。
         self.kibo_table = self._make_table(
             kibo, ("ID", "来源", "坐标", "距离", "方位"),
-            (72, 44, 84, 49, 46), rows=5)
-        self.kibo_hint = self._label(kibo, "≤5 只全部显示；超过 5 只时只列最近 4 只。",
+            (72, 44, 84, 49, 46), rows=4)
+        self.kibo_hint = self._label(kibo, "≤4 只全部显示；超过 4 只时只列最近 3 只。",
                                      fg=C["dim"], font=FONT_SMALL, anchor="w",
                                      justify="left", wraplength=WIN_W - 46)
         self.kibo_hint.pack(fill="x", pady=(3, 0))
@@ -535,35 +569,34 @@ class KiboRedesign:
         self.egg_toggle.pack(side="right")
         self.egg_table = self._make_table(
             egg, ("蛋 ID", "坐标", "距离", "方位"),
-            (72, 106, 59, 52), rows=6)
+            (72, 106, 59, 52), rows=4)
         self.egg_hint = self._label(egg, "按距离由近到远排列；确认收集后会从待清理列表移除。",
                                     fg=C["dim"], font=FONT_SMALL, anchor="w",
                                     justify="left", wraplength=WIN_W - 46)
         self.egg_hint.pack(fill="x", pady=(3, 0))
 
-        # Tracking filter.
-        _, track = self._card(self.body, padx=8, pady=6)
-        row = tk.Frame(track, bg=C["panel"])
-        row.pack(fill="x")
-        self._label(row, "追踪筛选", fg=C["blue"], font=FONT_BOLD).pack(side="left")
-        self.track_entry = tk.Entry(
-            row, textvariable=self.track_var, bg=C["field"], fg=C["text"],
-            insertbackground=C["text"], relief="flat", bd=0,
-            highlightthickness=1, highlightbackground=C["line"],
-            highlightcolor=C["blue"], font=FONT, width=24)
-        self.track_entry.pack(side="left", fill="x", expand=True, padx=(8, 6), ipady=4)
-        self.track_entry.bind("<Return>", lambda _e: self.apply_track())
-        self.track_apply = RoundButton(
-            row, "应用", self.apply_track,
-            fill=C["blue_soft"], fg=C["blue"], font=FONT_SMALL,
-            active="#294766", padx=10, pady=4)
-        self.track_apply.pack(side="right")
-        self.track_status = self._label(
-            track, self._track_desc(), fg=C["muted"], font=FONT_SMALL, anchor="w")
-        self.track_status.pack(fill="x", pady=(4, 0))
-        self._label(
-            track, "提示：当前版本的蛋库按蛋 ID 管理，旧版 sId 筛选未接入当前蛋库。",
-            fg=C["dim"], font=FONT_TINY, anchor="w").pack(fill="x", pady=(2, 0))
+        # Purple chest card.
+        # 宝箱点位是固定的、会刷新的，用法和蛋不一样：蛋是「今天要清掉的」，
+        # 箱子是「去哪找」。所以这里不显示刷新时间，只显示坐标/距离/方位，
+        # 并且点任意一行就能复制坐标。
+        _, chest = self._card(self.body, padx=8, pady=6)
+        chest_head = tk.Frame(chest, bg=C["panel"])
+        chest_head.pack(fill="x", pady=(0, 3))
+        self._label(chest_head, "紫色宝箱", fg=C["purple"],
+                    font=FONT_TITLE).pack(side="left")
+        self.chest_count = self._pill(chest_head, "0 个", C["purple"], C["purple_soft"])
+        self.chest_count.pack(side="left", padx=6)
+        self._label(chest_head, "点行复制 · ● 视野内 ○ 建库点位", fg=C["dim"],
+                    font=FONT_SMALL).pack(side="right")
+        self.chest_table = self._make_table(
+            chest, ("ID", "坐标", "距离", "方位"),
+            (72, 106, 59, 52), rows=4)
+        # 只用一行提示做「复制/异常」的即时反馈，平时不占高度
+        self.chest_hint = self._label(
+            chest, "", fg=C["dim"], font=FONT_SMALL, anchor="w",
+            justify="left", wraplength=WIN_W - 46)
+        self._chest_hint_shown = False
+
         # body 最后再 pack：footer 已经 side=bottom 占住底部
         self.body.pack(fill="both", expand=True)
 
@@ -753,27 +786,6 @@ class KiboRedesign:
         except Exception:
             pass
 
-    # ----------------------------- tracking -------------------------------
-    def _track_desc(self):
-        if self.track_kibo:
-            return "仅显示指定奇波：" + ", ".join(str(x) for x in self.track_kibo)
-        return "追踪：全部奇波（输入逗号分隔的 ID 可筛选）"
-
-    def apply_track(self):
-        raw = self.track_var.get()
-        ids = core.int_list(raw)
-        if raw.strip() and not ids:
-            self.track_status.config(text="ID 输入无效，请使用逗号分隔的整数。", fg=C["red"])
-            return
-        self.cfg.setdefault("track", {})
-        self.cfg["track"]["kibo_ids"] = ids
-        self.track_kibo = list(ids)
-        if core.save_config(self.cfg):
-            self.track_status.config(text=self._track_desc(), fg=C["muted"])
-        else:
-            self.track_status.config(text="config.json 写入失败；筛选仅在本次运行生效。", fg=C["red"])
-        self.render_kibos()
-
     # ----------------------------- data display ---------------------------
     def _set_tree_rows(self, tree, rows):  # 兼容旧调用，新代码用 _set_table_rows
         existing = tree.get_children("")
@@ -832,9 +844,6 @@ class KiboRedesign:
                 unknown += 1
                 continue
             merged.append((kid, x, z, False))
-        if self.track_kibo:
-            allowed = set(self.track_kibo)
-            merged = [item for item in merged if item[0] in allowed]
         rows = []
         have_player = px is not None and pz is not None
         for kid, x, z, is_current in merged:
@@ -874,8 +883,7 @@ class KiboRedesign:
             if meta.get("stale"):
                 extra.append("%d 条上一周期记忆已作废" % meta["stale"])
             if not display:
-                text = ("没有匹配的奇波目标。" if self.track_kibo
-                        else "当前地图暂无已知奇波。")
+                text = "当前地图暂无已知奇波。"
             elif total > core.MAX_KIBO_FULL:
                 text = "共 %d 只 · 当前显示最近 %d 只" % (total, core.MAX_KIBO_DETAIL)
             else:
@@ -886,7 +894,7 @@ class KiboRedesign:
         except Exception as exc:
             self.kibo_hint.config(text="奇波数据读取异常：%s" % exc)
 
-    def _egg_rows(self, data, acct, mapid, px, pz):
+    def _egg_rows(self, data, acct, mapid, px, pz, live=None):
         acct_s, map_s = core._norm_token(acct), core._norm_token(mapid)
         if not acct_s or not map_s or acct_s == "0" or map_s == "0" or not isinstance(data, dict):
             return [], 0, {}
@@ -895,6 +903,7 @@ class KiboRedesign:
         rows = []
         have_player = px is not None and pz is not None
         stale = unknown = 0
+        in_lib = set()
         for key, value in data.items():
             if not (isinstance(key, str) and key.startswith(prefix) and isinstance(value, dict)):
                 continue
@@ -911,6 +920,22 @@ class KiboRedesign:
                 x, z = float(value.get("x")), float(value.get("z"))
             except Exception:
                 continue
+            in_lib.add(egg_id)
+            d = math.hypot(x - px, z - pz) if have_player else None
+            direction = core.compass(x - px, z - pz) if have_player else "—"
+            rows.append((d, egg_id, x, z, direction))
+        # 实时快照里的蛋也要进列表 —— 地图画的就是 eggs.txt。
+        # 只显示「扫描建库」的库会让用户看到「地图有红点、GUI 里没有」，
+        # 尤其 scan 与 realtime 的判据分工之后（2.6）：扫描宁可漏、实时宁可多。
+        live_n = 0
+        for item in (live or ()):
+            try:
+                egg_id, x, _y, z = item[0], float(item[1]), float(item[2]), float(item[3])
+            except Exception:
+                continue
+            if egg_id in in_lib:
+                continue
+            live_n += 1
             d = math.hypot(x - px, z - pz) if have_player else None
             direction = core.compass(x - px, z - pz) if have_player else "—"
             rows.append((d, egg_id, x, z, direction))
@@ -922,7 +947,8 @@ class KiboRedesign:
         display = [("#%d" % egg_id, "%.0f, %.0f" % (x, z),
                     "—" if d is None else "%.0fm" % d, direction)
                    for d, egg_id, x, z, direction in shown]
-        return display, total, {"cycle": cycle, "stale": stale, "unknown": unknown}
+        return display, total, {"cycle": cycle, "stale": stale,
+                                "unknown": unknown, "live": live_n}
 
     def _update_pause_note(self):
         """把「自动删除已暂停」的原因显示在扫描卡里（始终可见）。"""
@@ -961,7 +987,10 @@ class KiboRedesign:
                     fg=C["red"])
                 return
             px, pz, _py = core.read_player()
-            rows, total, meta = self._egg_rows(data, acct, mapid, px, pz)
+            # 实时快照的蛋也要进列表（见 _egg_rows 的说明）
+            live_rows, live_ok, _live_why = core.read_eggs_live()
+            rows, total, meta = self._egg_rows(data, acct, mapid, px, pz,
+                                               live=live_rows if live_ok else None)
             self._set_table_rows(self.egg_table, rows)
             self.egg_count.config_text("%d 个" % total)
             notes = []
@@ -979,6 +1008,135 @@ class KiboRedesign:
             self._update_pause_note()
         except Exception as exc:
             self.egg_hint.config(text="蛋数据读取异常：%s" % exc)
+
+    def render_chests(self):
+        """紫色宝箱列表：当前确认点位 ∪ 历史已知点位，按距离排序。
+
+        三种来源分开看：
+          实时快照（本会话、本账号地图、有效）
+          本次扫描清单（同会话）
+          历史索引（跨会话累积，只能标「待确认」）
+        """
+        try:
+            self.chest_hint.config(fg=C["dim"])
+            px, pz, _py = core.read_player()
+            chest_acct, chest_map, _chat_rows = core.read_kibos()
+            hb_now = core.read_heartbeat() or {}
+            hb_sess = str(hb_now.get("session") or "")
+            # 实时快照：整份可信才采信（文件可读 + #snapshot=valid + 未过期 + 上下文一致）
+            live_snap = core.read_chests_snapshot("chests.txt")
+            live_ok, _live_why = core.chests_snapshot_usable(
+                live_snap, chest_acct, chest_map, hb_sess)
+            live = list(live_snap["rows"]) if live_ok else []
+            # 扫描清单：同账号 / 同地图 / **必须同会话**。
+            # 旧写法允许 session 缺失时通过，等于把「没有身份信息的清单」当成本次结果，
+            # 审核方第六次复审 §6.1 指出这不够 fail-closed。
+            lib_snap = core.read_chests_snapshot("scan-chests.txt", with_spawner=True)
+            lib_sess = str(lib_snap.get("session") or "")
+            lib_sig_ok = (
+                lib_snap.get("ok")
+                and str(lib_snap.get("acct") or "") == str(chest_acct)
+                and str(lib_snap.get("map") or "") == str(chest_map)
+                and bool(lib_sess) and bool(hb_sess) and lib_sess == hb_sess
+            )
+            lib_raw = list(lib_snap["rows"])
+            lib = lib_raw if lib_sig_ok else []
+            # 跨重启的点位索引（复审 P2-3）：mod 的全图并集只活在 Lua 内存里，
+            # 这里补回以前扫到的点位。
+            # 2.1：宝箱不按每日周期刷新，所以「本周期见过」没有意义；
+            # 判定改成「本次扫描或实时快照里是否出现」——
+            # 只有当下的观察能证明它现在还在（报告 §4.2 / C-05）。
+            index = core.chest_index_points(chest_acct, chest_map, with_seen=True)
+            pending_n = 0
+            # 已开启：开启状态一直有效，直到后续扫描/实时再次发现该点位（2.1）
+            opened = core.chests_opened_coords(chest_acct, chest_map)
+            live_coords = {"%.1f,%.1f" % (x, z) for _cid, x, z in live}
+            merged = {}
+            for cid, x, z, _seen in index:
+                k = "%.1f,%.1f" % (x, z)
+                if k in opened:
+                    continue
+                # 只有历史索引、本次没看到 → 不算当前目标。
+                # 2026-12-09 用户反馈：昨天记下的点位今天很多已经没了，
+                # 满屏 `?` 让他挨个跑过去却一无所获，"打击感太大"。
+                # 所以列表只保留「本次实时/扫描真的看到了」的点位；
+                # 历史点位仍留在 chest-index 里，等后续扫描再次发现才回到列表。
+                if k not in live_coords:
+                    pending_n += 1
+                    continue
+                merged[k] = (cid, x, z, True, True)
+            for cid, x, z, _sp in lib:
+                k = "%.1f,%.1f" % (x, z)
+                if k in opened:
+                    continue
+                merged[k] = (cid, x, z, k in live_coords, True)
+            for cid, x, z in live:
+                k = "%.1f,%.1f" % (x, z)
+                if k in opened:
+                    continue
+                merged[k] = (cid, x, z, True, True)
+            have_player = px is not None and pz is not None
+            rows = []
+            for _k, (cid, x, z, is_live, confirmed) in merged.items():
+                d = math.hypot(x - px, z - pz) if have_player else None
+                direction = core.compass(x - px, z - pz) if have_player else "—"
+                rows.append((d, cid, x, z, direction, is_live, confirmed))
+            rows.sort(key=lambda it: (it[0] is None,
+                                      it[0] if it[0] is not None else 0.0,
+                                      it[1]))
+            total = len(rows)
+            shown = rows[:4]
+            display = [("#%d" % cid,
+                        "%.0f, %.0f" % (x, z),
+                        "—" if d is None else "%.0fm" % d,
+                        direction + (" ●" if is_live else (" ○" if confirmed else " ?")))
+                       for d, cid, x, z, direction, is_live, confirmed in shown]
+            coords = ["%d, %.0f, %.0f" % (cid, x, z)
+                      for _d, cid, x, z, _dr, _lv, _cf in shown]
+            self._set_table_rows(self.chest_table, display)
+            self._bind_chest_rows(coords)
+            self.chest_count.config_text("%d 个" % total)
+            self.chest_stat.config(text=str(total))
+            # 保持原来的提示口径：只在「一条都没有」时给一句怎么开始，
+            # 其余情况不占行高（面板高度是精确算过的）。
+            if total == 0:
+                self._show_chest_hint("还没有记录：点上方「扫描建库」扫一次全图。")
+        except Exception as exc:
+            self._show_chest_hint("宝箱数据读取异常：%s" % exc, C["red"])
+
+    def _show_chest_hint(self, text, fg=None):
+        """宝箱卡下方的单行提示；空文本时整行收起，不占高度。"""
+        if not text:
+            if self._chest_hint_shown:
+                self.chest_hint.pack_forget()
+                self._chest_hint_shown = False
+            return
+        self.chest_hint.config(text=text, fg=fg or C["dim"])
+        if not self._chest_hint_shown:
+            self.chest_hint.pack(fill="x", pady=(3, 0))
+            self._chest_hint_shown = True
+
+    def _bind_chest_rows(self, coords):
+        """给宝箱表每一行绑「点击复制坐标」，坐标形如 `10000520, 667, 78`。"""
+        cells = self.chest_table["cells"]
+        for r, rowc in enumerate(cells):
+            coord = coords[r] if r < len(coords) else ""
+            for lb in rowc:
+                if coord:
+                    lb.config(cursor="hand2")
+                    lb.bind("<Button-1>",
+                            lambda _e, c=coord: self._copy_coord(c))
+                else:
+                    lb.config(cursor="")
+                    lb.unbind("<Button-1>")
+
+    def _copy_coord(self, coord):
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(coord)
+            self._show_chest_hint("已复制坐标：%s" % coord, C["purple"])
+        except Exception as exc:
+            self._show_chest_hint("复制失败：%s" % exc, C["red"])
 
     def _sync_eggs(self, acct, mapid):
         now = time.time()
@@ -1001,15 +1159,22 @@ class KiboRedesign:
         hb = core.read_heartbeat()
         # 累计 dwell 的门槛（宽松）：只决定“要不要开始计时”
         allow_dwell = core.session_ok(player_meta, eggs_meta, hb=hb, now=now)
+        # 先读快照里的蛋 id：miss 计数要每轮都更新（不只是允许删除时）
+        current_ids, read_ok = core.read_eggs_txt_ids()
         changed = core.update_eggs_min_d(data, acct, mapid, px, pz, dt=dt,
-                                         allow_dwell=allow_dwell)
+                                         allow_dwell=allow_dwell,
+                                         cur_ids=current_ids if read_ok else None)
         # 删除的门槛（严格）：心跳新鲜 + state=world + 会话/周期/账号/地图一致，
         # 且 eggs.txt 这次确实解析成功（读失败不能当成“全部消失”）。
         allow_prune, why = core.prune_evidence(player_meta, eggs_meta, hb,
                                                acct, mapid, now=now)
-        current_ids, read_ok = core.read_eggs_txt_ids()
         if allow_prune and not read_ok:
-            allow_prune, why = False, "eggs.txt 本次没有完整写出（改用只显示）"
+            allow_prune, why = False, "eggs.txt 不是有效快照（缺 #snapshot=valid 或没写完），改用只显示"
+        # 采集状态声明（复审第 3 轮 P1）：mod 拿不到单位表时不会重写 eggs.txt，
+        # 只有 snapshot.txt 能说明「此刻的缺席是不是可信的」。
+        snap_state, snap_reason, _snap_age = core.read_snapshot(now=now)
+        if allow_prune and snap_state != "valid":
+            allow_prune, why = False, "采集状态=%s（%s）" % (snap_state, snap_reason)
         if allow_prune:
             if core.prune_eggs(data, acct, mapid, current_ids, allow=True):
                 changed = True
@@ -1099,6 +1264,16 @@ class KiboRedesign:
     def _scan_start_failed(self, code, error):
         """扫描请求发不出去：给错误码 + 可执行的下一步，而不是原始异常。"""
         code = code or "E-301"
+        # 诊断留痕：写到状态目录（GUI 在这里有写权限，eggs.json 就在这），
+        # 免得再出现「只看到 E-301，看不到真正原因」的情况。
+        try:
+            base = core.STATE or ""
+            if base and os.path.isdir(base):
+                with open(os.path.join(base, "gui-scan.log"), "a", encoding="utf-8") as f:
+                    f.write("%s begin_scan FAIL code=%s err=%s\n"
+                            % (time.strftime("%Y-%m-%d %H:%M:%S"), code, error))
+        except Exception:
+            pass
         self.scan_status.config(text="扫描未启动（%s）" % code, fg=C["red"])
         if code == "E-309":
             body = (
@@ -1175,12 +1350,20 @@ class KiboRedesign:
         if str(done.get("ok", "0")).strip() not in ("1", "true", "True"):
             self._abort_scan("游戏 Mod 返回扫描失败（ok=0）；未读取旧扫描文件，也未更新蛋库。")
             return
-        # 完整性 + scan_id 一致性统一交给 core.scan_done_verdict（可离线单测）。
+        # 完整性 / scan_id / 周期一致性统一交给 core.scan_done_verdict（可离线单测）。
         # ok=1 只说明流程跑完，不代表扫全了；数量相等也不代表结果属于本次扫描。
         progress = core.read_scan_progress()
         result_id, entries = core.read_scan_eggs_meta()
+        cycle = core.current_cycle()
+        if not cycle:
+            # 没有权威周期就整表提交，会把今天的蛋写进「周期未知」，
+            # 之后既不算今日待清理、也不会被跨周期作废。
+            self._abort_scan("当前世界周期未知（heartbeat / targets 都没有 #cycle）；"
+                             "为避免把结果写进错误日期，本次不提交。等心跳恢复后重扫。")
+            return
         verdict, reasons = core.scan_done_verdict(
-            done, progress_id=progress.get("scan_id"), result_id=result_id)
+            done, progress_id=progress.get("scan_id"), result_id=result_id,
+            current_cycle=cycle)
         if not verdict:
             self._abort_scan("扫描结果不可提交，未更新蛋库：\n"
                              + "\n".join("· " + s for s in reasons))
@@ -1205,42 +1388,56 @@ class KiboRedesign:
                     "扫描结果数量不一致：完成标记声明 %d 个，结果文件读取到 %d 个；未更新蛋库。"
                     % (expected_count, len(entries)))
                 return
-        cycle = core.current_cycle()
-        if not cycle:
-            # 没有权威周期就整表提交，会把今天的蛋写进「周期未知」，
-            # 之后既不算今日待清理、也不会被跨周期作废。
-            self._abort_scan("当前世界周期未知（heartbeat / targets 都没有 #cycle）；"
-                             "为避免把结果写进错误日期，本次不提交。等心跳恢复后重扫。")
-            return
         status, count, total, backup, error = core.replace_scan_eggs(
             core.STATE, acct, mapid, entries, cycle=cycle)
         ini_ok, ini_err, ini_code = core.set_ini_value("scan_once", 0, retries=8)
         self._set_progress(1.0, C["green"])
         self.btn_scan.set_enabled(True)
         self.btn_scan.config_text("⌕  扫描建库")
+        # 同一次扫描顺带产出 scan-chests.txt，这里把数量一起报出来
+        chest_n = len(core.read_chests("scan-chests.txt"))
+        # 全图点位索引落盘（复审 P2-3）：mod 的并集只活在 Lua 内存里，重启就没了。
+        # 索引按坐标累积（id 每次登录都会变），保证「多次扫描累积」跨重启仍成立。
+        try:
+            index_data = core.load_chest_index()
+            if core.merge_chest_index(index_data, acct, mapid,
+                                      core.read_chests("scan-chests.txt", with_spawner=True)):
+                core.save_chest_index(index_data)
+            chest_n = max(chest_n, len(core.chest_index_points(acct, mapid)))
+        except Exception:
+            pass
+        # 标题只写「结果」，不把具体数量塞进去——这一版扫描同时产出蛋和宝箱，
+        # 全部写标题会过长；数量在正文逐行给。
         if status == "empty":
-            self.scan_status.config(text="本次未发现蛋；已保留原有记录（%d 个）。" % total, fg=C["gold"])
-            title, accent = "扫描完成 · 无结果", C["gold"]
-            lines = ["本次没有发现蛋，原有待清理列表未清空。"]
+            self.scan_status.config(
+                text="本次未发现蛋 · 蛋库 %d · 紫箱 %d" % (total, chest_n), fg=C["gold"])
+            title, accent = "扫描完成", C["gold"]
+            lines = ["蛋：本次 0 个，待清理库保留 %d 个。" % total]
         elif status == "error":
-            self.scan_status.config(text="刷新失败：%s" % error, fg=C["red"])
+            self.scan_status.config(text="蛋库刷新失败：%s" % error, fg=C["red"])
             title, accent = "扫描结束 · 有错误", C["red"]
-            lines = ["刷新失败：%s" % error]
+            lines = ["蛋库刷新失败：%s" % error]
         else:
-            self.scan_status.config(text="建库完成 · 刷新 %d 个蛋，当前库 %d 个" % (count, total), fg=C["green"])
+            self.scan_status.config(
+                text="建库完成 · 蛋 %d · 蛋库 %d · 紫箱 %d" % (count, total, chest_n),
+                fg=C["green"])
             title, accent = "扫描完成", C["green"]
-            lines = ["已更新 %d 个蛋，当前待清理库共 %d 个。" % (count, total)]
+            lines = ["蛋：本次 %d 个，待清理库共 %d 个。" % (count, total)]
+        # 每句自成一行，避免长句在弹窗里被折成「数字 / 个」两截
+        lines.append("紫色宝箱：%d 个点位（跨扫描、跨重启累积）。" % chest_n)
         if backup:
             lines.append("已备份：%s" % os.path.basename(backup))
         if str(done.get("restore_ok", "1")).strip() in ("0", "false", "False"):
             lines.append("⚠ AOI 尚未还原（restore_ok=0）：mod 会每秒重试，期间不要再次扫描。")
         if not ini_ok:
             lines.append("注意：scan_once 写回 0 失败（%s）：%s" % (ini_code or "E-301", ini_err))
-        lines.append("扫描数据：蛋 %s · 单位 %s · 地图 %s" % (
-            done.get("eggs", "—"), done.get("units", "—"),
+        # 蛋的数量上行已经写了，这里只留「单位 / 地图」这类环境信息
+        lines.append("扫描数据：单位 %s · 地图 %s" % (
+            done.get("units", "—"),
             core.map_name(self.map_labels, mapid)))
         self._show_dialog(title, "\n".join(lines), [("知道了", None)], accent)
         self.render_eggs()
+        self.render_chests()
 
     def _abort_scan(self, reason):
         self._stop_scan_wait()
@@ -1298,7 +1495,7 @@ class KiboRedesign:
         tk.Label(outer, text=title, fg=accent, bg=C["panel"],
                  font=FONT_TITLE, anchor="w").pack(fill="x", padx=16, pady=(14, 8))
         tk.Label(outer, text=message, fg=C["text"], bg=C["panel"],
-                 font=FONT, justify="left", anchor="w", wraplength=360).pack(
+                 font=FONT, justify="left", anchor="w", wraplength=WIN_W - 44).pack(
                      fill="both", padx=16, pady=(0, 14))
         bar = tk.Frame(outer, bg=C["panel"])
         bar.pack(fill="x", padx=12, pady=(0, 12))
@@ -1458,7 +1655,9 @@ class KiboRedesign:
         try:
             self._update_path_banner(*core.runtime_health())
             px, pz, py = core.read_player()
-            acct, mapid, targets = core.read_kibos()
+            # with_meta：拿到「这份 targets 是否是可采信的完整快照」，
+            # 后面删除奇波记忆时必须依赖它（读失败/只解析出一半都不能当成"目标消失"）。
+            acct, mapid, targets, kb_meta = core.read_kibos(with_meta=True)
             self._update_context(acct, mapid, px, pz, py)
             prev = self._known_ctx
             if prev is not None and (acct, mapid) != (prev[0], prev[1]):
@@ -1487,12 +1686,119 @@ class KiboRedesign:
                     targets_ids.add(int(row[0]))
                 except Exception:
                     continue
+            # 删除门槛比 dwell 更严：心跳新鲜 + 状态 world + 会话/周期一致 +
+            # targets 本次确实完整可读。任一不满足就暂停计时（并清空起点）。
+            allow_prune_known = bool(kb_meta.get("ok")) and conn_state == "live" \
+                and str((hb or {}).get("state") or "") == "world"
+            if not allow_prune_known:
+                self._prune_known_blocked = kb_meta.get("error") or conn_detail or conn_state
+            else:
+                self._prune_known_blocked = ""
             if core.prune_known_gone(self.known, acct, mapid, targets_ids,
-                                     now_ts=now, gone_since=self._gone_since):
+                                     now_ts=now, gone_since=self._gone_since,
+                                     allow_prune=allow_prune_known):
                 self.known_dirty = True
+            # 跨周期作废（含 1.0.2 时代的无 cycle 旧库）：这类记录永远不会被
+            # 「消失删除」清掉（用户从没靠近过），会一直挂在地图和列表上。
+            stale_n = core.prune_known_stale(self.known, acct, mapid,
+                                             core.current_cycle())
+            if stale_n:
+                if not self._known_stale_bak:
+                    self._known_stale_bak = core.backup_known_json()
+                self.known_dirty = True
+                self.known_stale_n = stale_n
+            # 蛋库同一套跨周期作废：契约写的是「整批作废」，旧实现只隐藏不删，
+            # 这些蛋永远不走「dwell 达标且消失」，会一直堆在 eggs.json 里。
+            if self._egg_data:
+                cyc_now = core.current_cycle()
+                egg_stale = core.prune_egg_stale(self._egg_data, acct, mapid, cyc_now)
+                if egg_stale:
+                    if not self._egg_stale_bak:
+                        self._egg_stale_bak = core.backup_eggs_json()
+                    self.egg_dirty = True
+                    self.egg_stale_n = egg_stale
+            # 宝箱「已开启」持久化：mod 只有会话内记忆，重载即丢，
+            # 而 scan-chests 是跨扫描并集，不落盘的话重启后已开点位会全部复现。
+            # 2.1：宝箱是**玩家个人浮动刷新**，不绑定每日周期 —— 开启状态不随世界
+            # 刷新重置，只有「后续扫描/实时又看到它」才撤销（merge 的 visible_coords）。
+            cycle_now = core.current_cycle()
+            opened_data = core.load_chests_opened()
+            if core.migrate_cycle_keyed_opened(opened_data):
+                # 2.0 期间按周期存的键，去掉周期段后合并
+                core.backup_chests_opened('bak-cyclekey')
+                core.save_chests_opened(opened_data)
+            if core.migrate_legacy_opened(opened_data):
+                # 更早版本按 id 存的键，无法对应坐标 —— 清掉，先留个底
+                core.backup_chests_opened()
+                core.save_chests_opened(opened_data)
+            mod_opened = core.read_chests("chests-opened.txt")          # [(id, x, z)]
+            # 这两个文件可能是上个会话/别的账号地图留下的，必须核对上下文，
+            # 否则会把别人的开启记录算到当前身上。**周期不参与判定**（宝箱不按日重置），
+            # 只核对账号 / 地图 / 会话。
+            opened_meta = core.read_meta("chests-opened.txt")
+            hb_session = str((hb or {}).get("session") or "")
+
+            def _same_ctx(meta):
+                return (
+                    str(acct) == str(meta.get("acct") or "")
+                    and str(mapid) == str(meta.get("map") or "")
+                    and (not hb_session or hb_session == str(meta.get("session") or ""))
+                )
+
+            # 实时快照必须**整份**可信才谈得上「缺席」：
+            # 文件可读、头行合法、#snapshot=valid、#updated 新鲜、账号/地图/会话一致。
+            # 审核方第六次复审 §5 的 P1：旧实现只看全局 snapshot.txt，
+            # chests.txt 缺失/上下文不匹配时 visible_now 被置空，仍继续跑缺席判定，
+            # 把「没拿到数据」当成「宝箱消失」，误写 opened（fail-open）。
+            live_snap = core.read_chests_snapshot("chests.txt", now=now)
+            live_usable, live_why = core.chests_snapshot_usable(
+                live_snap, acct, mapid, hb_session, now=now)
+            visible_now = ({"%.1f,%.1f" % (c[1], c[2]) for c in live_snap["rows"]}
+                           if live_usable else set())
+            if not _same_ctx(opened_meta):
+                mod_opened = []
+            changed_opened = core.merge_chests_opened(opened_data, acct, mapid,
+                                                      mod_opened, visible_now)
+            # mod 的 track 只能发现「本会话见过、后来又消失」的点位。
+            # 如果第一次走近时它就已经没了（在别的机器/别的时段开的），mod 根本没有它的记忆，
+            # 永远不会判。这里用同一条证据链补上盲区：
+            #   实时快照整份可信 + 全局 snapshot 有效 + 玩家在 20 米内 + 连续 3 轮缺席
+            #   → 判已消失。
+            # 证据不成立时必须**清空**缺席计数：否则中断前后会拼成「连续 3 轮」。
+            try:
+                snap_state, _sr, _sa = core.read_snapshot(now=now)
+                snap_meta = core.read_meta("snapshot.txt")
+                # 缺席推断的最后一道门：heartbeat 必须新鲜且 state=world。
+                # 审核方第七次复审 §4：旧签名只传 hb_session 字符串，
+                # heartbeat 缺失/超时/非 world 时会被跳过，仍能误写 opened。
+                gone_ok, gone_why = core.chest_gone_evidence(
+                    live_snap, acct, mapid, hb, snap_state, snap_meta, now=now)
+                if gone_ok and px is not None and pz is not None:
+                    opened_now = set()
+                    opened_prefix = '%s|%s|' % (core._norm_token(acct),
+                                                core._norm_token(mapid))
+                    for ok_ in opened_data:
+                        if isinstance(ok_, str) and ok_.startswith(opened_prefix):
+                            opened_now.add(ok_[len(opened_prefix):])
+                    gone = core.near_gone_chests(
+                        core.chest_index_points(acct, mapid, with_seen=True),
+                        visible_now, opened_now, px, pz, self._chest_gone)
+                    for cid, cx, cz in gone:
+                        if core.merge_chests_opened(opened_data, acct, mapid,
+                                                    [(cid, cx, cz)], set()):
+                            changed_opened = True
+                else:
+                    # 证据链断了：清空缺席计数，避免中断前后被拼成「连续 3 轮」。
+                    self._chest_gone.clear()
+                    self._chest_gone_why = gone_why or ("采集状态=%s" % snap_state)
+            except Exception:
+                self._chest_gone.clear()
+            if changed_opened:
+                core.save_chests_opened(opened_data)
             self._flush_known()
             self.render_kibos()
             self.render_eggs()
+            self.render_chests()
             # F9 触发的扫描不经过 _begin_scan，这里检测 mod 的 progress，
             # 把 GUI 接管到扫描态，否则进度条不动、用户以为没扫。
             if not self.scanning:

@@ -106,11 +106,25 @@
   .row .v.mono{font-variant-numeric:tabular-nums;font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
   .legend{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted)}
   .legend li{display:flex;align-items:center;gap:8px}
+  .legend label{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+  .legend label:hover{color:var(--text)}
+  .legend input[type=checkbox]{
+    appearance:none;-webkit-appearance:none;width:12px;height:12px;flex:0 0 12px;margin:0;
+    border:1.5px solid #3a4a5e;border-radius:3px;background-color:#0f1620;cursor:pointer;
+    background-position:center;background-repeat:no-repeat;background-size:9px 9px;
+  }
+  /* 勾用 SVG 画、靠 background 居中：比「border 拼 L 再旋转」稳，
+     不会因为亚像素定位在 12px 盒子里上下偏一边。 */
+  .legend input[type=checkbox]:checked{
+    border-color:var(--blue);background-color:var(--blue);
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.3 5.35 3.9 7.85 8.8 2.4' fill='none' stroke='%2308101a' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
   .legend i{width:12px;height:12px;flex:0 0 12px;display:block;position:relative}
   .lg.player{border-radius:50%;background:#fff;box-shadow:0 0 6px rgba(255,255,255,.7)}
   .lg.kibo{background:var(--gold);transform:rotate(45deg);border-radius:1px}
   .lg.egg{border-radius:50%;background:#ff5a5a;box-shadow:0 0 6px rgba(255,90,90,.55)}
   .lg.eggmem{border-radius:50%;border:2px solid rgba(255,90,90,.65);background:transparent}
+  .lg.chest{border-radius:50%;background:#a855f7;box-shadow:0 0 6px rgba(168,85,247,.6)}
   .lg.kibomem{border:2px solid rgba(247,201,79,.8);transform:rotate(45deg);background:transparent}
   .lg.tp{background:rgba(76,141,255,.55);border:1.5px solid var(--blue);border-radius:1px}
   .lg.iS{width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid var(--cyan);flex:0 0 12px}
@@ -156,16 +170,16 @@
   <aside class="side">
     <div class="sec">
       <h3>图例</h3>
-      <ul class="legend">
-        <li><i class="lg player"></i>玩家（白点 + 朝向箭头）</li>
-        <li><i class="lg kibo"></i>奇波（金色菱形）</li>
-        <li><i class="lg egg"></i>蛋（红色圆点）</li>
-        <li><i class="lg iE"></i>交互 E · 蛋类</li>
-        <li><i class="lg iS"></i>交互 S · 采集</li>
-        <li><i class="lg iH"></i>交互 H · 攻击采集</li>
-        <li><i class="lg tp"></i>传送点（蓝色方块）</li>
-        <li><i class="lg dash"></i>玩家 → 最近传送点</li>
+      <ul class="legend" id="legend">
+        <li><label><input type="checkbox" data-layer="player" checked><i class="lg player"></i>玩家（白点 + 朝向箭头）</label></li>
+        <li><label><input type="checkbox" data-layer="kibo" checked><i class="lg kibo"></i>奇波（金色菱形）</label></li>
+        <li><label><input type="checkbox" data-layer="egg" checked><i class="lg egg"></i>蛋（红色圆点）</label></li>
+        <li><label><input type="checkbox" data-layer="chest" checked><i class="lg chest"></i>紫色宝箱（紫色圆点）</label></li>
+        <li><label><input type="checkbox" data-layer="interact" checked><i class="lg iE"></i>交互物 E / S / H</label></li>
+        <li><label><input type="checkbox" data-layer="tp" checked><i class="lg tp"></i>传送点（蓝色方块）</label></li>
+        <li><label><input type="checkbox" data-layer="line" checked><i class="lg dash"></i>玩家 → 最近传送点</label></li>
       </ul>
+      <p class="hint" style="margin:6px 0 0">勾选控制显隐，设置会记在本地浏览器。</p>
     </div>
 
     <div class="sec">
@@ -237,7 +251,7 @@ const S = {
   scene: null, sceneName: "",
   view: { k: 1, tx: 0, ty: 0 },
   img: null, imgOk: false, imgFailed: false, imgToken: 0,
-  player: null, targets: [], interacts: [], eggs: [],
+  player: null, targets: [], interacts: [], eggs: [], chests: [], chestScan: [], chestOpened: new Set(),
   dataTime: 0, pollTimer: 0, polling: false,
   online: null, error: "",
   // heartbeat.txt 判活。stale = 文件在但心跳超时（游戏可能已退出/挂起）
@@ -246,6 +260,8 @@ const S = {
   // failed = AzurLua 把 Lua 运行时终止了，刷新页面不会恢复，必须重启游戏
   runtime: null, healthAt: 0,
   mouse: null, hover: null, markers: [],
+  // 图层显隐（图例里的勾选）。只影响绘制，不影响数据轮询。
+  layers: { player: true, kibo: true, egg: true, chest: true, interact: true, tp: true, line: true },
   dirty: false
 };
 
@@ -303,6 +319,8 @@ const RE_PLAYER1 = new RegExp(`^(${NUM}),(${NUM}),(${NUM})$`);
 const RE_PLAYER2 = new RegExp(`^(${NUM}),(${NUM})$`);
 const RE_INTER = new RegExp(`^([ESH]),(${NUM}),(${NUM}),(${NUM}),([^,]+)(?:,([0-9]+))?$`);
 const RE_EGG = new RegExp(`^([0-9]+),(${NUM}),(${NUM}),(${NUM})$`);
+// 紫色宝箱：chests.txt 是 id,x,z；scan-chests.txt 多一列 spawner（可选）
+const RE_CHEST = new RegExp(`^([0-9]+),(${NUM}),(${NUM})(?:,([0-9]+))?$`);
 const RE_ACCT = /^#acct=([0-9]+)$/;
 const RE_MAP = /^#map=([0-9]+)$/;
 
@@ -359,6 +377,17 @@ function parseEggs(text) {
     const m = RE_EGG.exec(line);
     if (!m) continue;
     list.push({ id: m[1], x: +m[2], y: +m[3], z: +m[4] });
+  }
+  return list;
+}
+
+function parseChests(text) {
+  const list = [];
+  for (const line of lines(text)) {
+    if (line.startsWith("#")) continue;
+    const m = RE_CHEST.exec(line);
+    if (!m) continue;
+    list.push({ id: m[1], x: +m[2], z: +m[3], spawner: m[4] ? m[4] : "" });
   }
   return list;
 }
@@ -468,7 +497,7 @@ function paint() {
   // 选中别的地图时必须丢弃，否则会把 A 图的坐标投影到 B 图底图上（串图）。
   const selScene = m.scene_id;
   const curMatch = S.scene != null && S.scene === selScene;
-  for (const it of (curMatch ? S.interacts : [])) {
+  if (L("interact")) for (const it of (curMatch ? S.interacts : [])) {
     const [rx, ry] = proj.toRef(it.x, it.z);
     const x = sx(rx), y = sy(ry);
     if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
@@ -477,7 +506,7 @@ function paint() {
   }
 
   /* ---- 蛋（红色，比奇波略小一圈） ---- */
-  for (const egg of (curMatch ? S.eggs : [])) {
+  if (L("egg")) for (const egg of (curMatch ? S.eggs : [])) {
     const [rx, ry] = proj.toRef(egg.x, egg.z);
     const x = sx(rx), y = sy(ry);
     if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
@@ -498,10 +527,14 @@ function paint() {
 
   /* ---- 蛋（记忆库：本图已记录、此刻未加载 → 空心红圈） ---- */
   const libKey = S.acct != null ? `${S.acct}|${selScene}|` : null;
-  if (libKey) {
+  if (L("egg") && libKey) {
     const curEgg = new Set(S.eggs.map((e) => String(e.id)));
+    // 与奇波记忆库同一条规则：只画当前世界刷新周期的条目。
+    // 上一周期的蛋（或旧版没有 cycle 字段的）已经作废，画出来就是幽灵红点。
+    const eggCycle = (S.heartbeat && S.heartbeat.cycle) || null;
     for (const [k, v] of Object.entries(S.eggLib || {})) {
       if (!k.startsWith(libKey)) continue;
+      if (eggCycle && String((v && v.cycle) || "") !== String(eggCycle)) continue;
       const id = k.split("|")[2];
       if (curEgg.has(id)) continue;
       if (typeof v.x !== "number" || typeof v.z !== "number") continue;
@@ -519,8 +552,44 @@ function paint() {
     }
   }
 
+  /* ---- 紫色宝箱（扫描建库全图 + 当前 AOI 实亮） ---- */
+  // 建库清单 scan-chests.txt 只属于「当前账号 + 当前地图」的这一次扫描，
+  // 所以和 targets/eggs 一样用 curMatch 拦住串图。实时 chests.txt 是当前帧。
+  if (L("chest")) {
+    // 宝箱的稳定身份是**坐标**，不是 WorldMapId —— id 每次登录都会重新分配，
+    // 同一坐标在「扫描清单（旧 id）」和「实时实体（新 id）」里可能对不上。
+    // 按 id 去重会画出两个点，按 id 比对开启表更是永远匹配不上（审核方 P2-1/P2-2）。
+    const ckey = (c) => `${c.x.toFixed(1)},${c.z.toFixed(1)}`;
+    const liveKeys = new Set((curMatch ? S.chests : []).map(ckey));
+    const listed = curMatch ? (S.chestScan || []) : [];
+    const listedKeys = new Set(listed.map(ckey));
+    const openedSet = S.chestOpened || new Set();
+    for (const c of listed) {
+      if (openedSet.has(ckey(c))) continue;
+      // 历史索引补进来的点位（本次扫描没看到）不再画：
+      // 2026-12-09 用户反馈「满屏问号，跑过去一无所获」，
+      // 与 GUI 列表保持一致 —— 只画本次扫描/实时真的看到的点位。
+      if (c.confirmed === false) continue;
+      const [rx, ry] = proj.toRef(c.x, c.z);
+      const x = sx(rx), y = sy(ry);
+      if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+      const isLive = liveKeys.has(ckey(c));
+      drawChest(x, y, isLive, false);
+      S.markers.push({ x, y, r: 8, kind: "chest", data: c, live: isLive });
+    }
+    for (const c of (curMatch ? S.chests : [])) {
+      if (listedKeys.has(ckey(c))) continue;
+      if (openedSet.has(ckey(c))) continue;
+      const [rx, ry] = proj.toRef(c.x, c.z);
+      const x = sx(rx), y = sy(ry);
+      if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
+      drawChest(x, y, true);
+      S.markers.push({ x, y, r: 8, kind: "chest", data: c, live: true });
+    }
+  }
+
   /* ---- 奇波（金色菱形） ---- */
-  for (const t of (curMatch ? S.targets : [])) {
+  if (L("kibo")) for (const t of (curMatch ? S.targets : [])) {
     const [rx, ry] = proj.toRef(t.x, t.z);
     const x = sx(rx), y = sy(ry);
     if (x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
@@ -530,10 +599,14 @@ function paint() {
   }
 
   /* ---- 奇波（记忆库：本图已记录、此刻未加载 → 空心金菱形） ---- */
-  if (libKey) {
+  if (L("kibo") && libKey) {
     const curKibo = new Set(S.targets.map((t) => String(t.id)));
+    // 2.0：记忆库只画「属于当前世界刷新周期」的条目。
+    // 上一周期的记录（或旧版没有 cycle 字段的）已经作废，再画出来就是幽灵点。
+    const cycleNow = (S.heartbeat && S.heartbeat.cycle) || null;
     for (const [k, v] of Object.entries(S.knownLib || {})) {
       if (!k.startsWith(libKey)) continue;
+      if (cycleNow && String((v && v.cycle) || "") !== String(cycleNow)) continue;
       const id = k.split("|")[2];
       if (curKibo.has(id)) continue;
       if (typeof v.x !== "number" || typeof v.z !== "number") continue;
@@ -555,7 +628,7 @@ function paint() {
 
   /* ---- 连线 + 传送点方块 ---- */
   const nearestId = nearest ? nearest.wp.id : null;
-  if (S.player && nearest) {
+  if (L("line") && S.player && nearest) {
     const [prx, pry] = proj.toRef(S.player.x, S.player.z);
     ctx.save();
     ctx.setLineDash([6, 5]);
@@ -568,7 +641,7 @@ function paint() {
     ctx.restore();
   }
 
-  for (const t of teleports) {
+  if (L("tp")) for (const t of teleports) {
     const hot = S.hover && S.hover.kind === "tp" && S.hover.data.id === t.wp.id;
     const isNear = nearestId != null && t.wp.id === nearestId;
     if (isNear) {
@@ -586,7 +659,7 @@ function paint() {
   }
 
   /* ---- 玩家（白点 + 朝向箭头） ---- */
-  if (S.player) {
+  if (L("player") && S.player) {
     const [rx, ry] = proj.toRef(S.player.x, S.player.z);
     const x = sx(rx), y = sy(ry);
     let ax = 0, ay = -1;
@@ -686,6 +759,35 @@ function drawKibo(x, y, hot) {
   ctx.stroke();
 }
 
+/* 紫色宝箱：与蛋同一尺寸（r=6 实心 + r=9 光晕），只换颜色。
+   live=true 表示这一刻 AOI 里确实加载着它；false 是建库清单里的历史点位。 */
+function drawChest(x, y, live, stale) {
+  // stale = 「点位已知，但本周期没再观察到」（可能在别处/别的时段已经开了）
+  const fill = stale ? "rgba(168,85,247,.28)" : (live ? "#a855f7" : "rgba(168,85,247,.45)");
+  const ring = stale ? "rgba(168,85,247,.14)"
+                     : (live ? "rgba(168,85,247,.40)" : "rgba(168,85,247,.20)");
+  ctx.beginPath();
+  ctx.arc(x, y, 9, 0, TAU);
+  ctx.strokeStyle = ring;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, stale ? 4.5 : 6, 0, TAU);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = stale ? "rgba(0,0,0,.45)" : "rgba(0,0,0,.75)";
+  ctx.stroke();
+  if (stale) {
+    // 一个问号，和 GUI 列表第 4 列的 "?" 对应
+    ctx.fillStyle = "rgba(255,255,255,.75)";
+    ctx.font = "9px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("?", x, y - 0.5);
+  }
+}
+
 function drawTeleport(x, y, hot) {
   const r = hot ? 6.5 : 5;
   ctx.beginPath();
@@ -766,6 +868,11 @@ function tipText(mk) {
   if (mk.kind === "egg") {
     const e = mk.data;
     return `蛋 #${e.id}\n距离 ${fmtDist(dist2(e.x, e.z))}m（水平）· 方位 ${dir2(e.x, e.z)}${dyOf(e.y)}`;
+  }
+  if (mk.kind === "chest") {
+    const c = mk.data;
+    const tag = mk.live ? "（当前视野内）" : "（建库点位 · 此刻未加载）";
+    return `紫色宝箱 #${c.id}${tag}\n距离 ${fmtDist(dist2(c.x, c.z))}m（水平）· 方位 ${dir2(c.x, c.z)}`;
   }
   if (mk.kind === "interact") {
     const it = mk.data;
@@ -997,9 +1104,16 @@ function updateSidebar() {
   const m = S.sel;
   const p = S.player;
 
+  // 紫箱数量：筛掉「已开启」的坐标。开启表存的是 x,z 坐标键，
+  // 不能用 WorldMapId 去比（id 每次登录都会变，永远匹配不上 → 数量偏大）。
+  const openedNow = S.chestOpened || new Set();
+  const chestLeft = (S.chestScan || []).filter((c) => {
+    return !openedNow.has(`${c.x.toFixed(1)},${c.z.toFixed(1)}`);
+  }).length;
   $("#counts").innerHTML =
     row("奇波", String(S.targets.length)) +
     row("蛋", String(S.eggs.length)) +
+    row("紫箱", String(chestLeft)) +
     row("交互物", String(S.interacts.length)) +
     row("传送点", String(m && m.waypoints ? m.waypoints.length : 0));
 
@@ -1088,7 +1202,7 @@ function parseHeartbeat(text) {
 async function poll() {
   if (S.polling) return;
   S.polling = true;
-  const names = ["targets.txt", "player.txt", "interacts.txt", "eggs.txt", "heartbeat.txt"];
+  const names = ["targets.txt", "player.txt", "interacts.txt", "eggs.txt", "chests.txt", "chests-opened.txt", "scan-chests.txt", "heartbeat.txt"];
   try {
     // 每 5 秒读一次 /api/health：用于区分「mod 运行时被终止」和「只是没数据」。
     // 运行时 failed 时心跳一定停，只看 is_stale 会让用户以为刷新页面就能恢复。
@@ -1146,6 +1260,61 @@ async function poll() {
     if ("player.txt" in got) S.player = parsePlayer(got["player.txt"].text);
     if ("interacts.txt" in got) S.interacts = parseInteracts(got["interacts.txt"].text);
     if ("eggs.txt" in got) S.eggs = parseEggs(got["eggs.txt"].text);
+    if ("chests.txt" in got) S.chests = parseChests(got["chests.txt"].text);
+    if ("chests-opened.txt" in got) {
+      // 已开启（本次 mod 会话）。键用坐标：WorldMapId 每次登录会变，坐标才稳定。
+      S.chestOpened = new Set(parseChests(got["chests-opened.txt"].text)
+        .map((c) => `${c.x.toFixed(1)},${c.z.toFixed(1)}`));
+    }
+    // 已开启（持久表）：GUI 把每次会话的结果落进 chests-opened.json。
+    // 2.1：宝箱是**玩家个人浮动刷新**，开启状态不随每日周期重置，
+    // 所以键回到 acct|map|x,z（不带周期）；只有后续扫描/实时再次看到它才会被撤掉。
+    try {
+      const r = await fetch("/api/chests-opened", { cache: "no-store" });
+      if (r.ok) {
+        const data = (await r.json()) || {};
+        const prefix = (S.acct != null && S.scene != null)
+          ? `${S.acct}|${S.scene}|` : null;
+        if (prefix) {
+          for (const k of Object.keys(data)) {
+            if (!k.startsWith(prefix)) continue;
+            const tail = k.slice(prefix.length);
+            if (!tail.includes(",")) continue;   // 只认坐标键
+            S.chestOpened.add(tail);             // "x,z"
+          }
+        }
+      }
+    } catch (_) { /* 持久表不可用就只用会话内结果 */ }
+    if ("scan-chests.txt" in got) S.chestScan = parseChests(got["scan-chests.txt"].text);
+    // 全图点位索引（复审 P2-3）：mod 的并集只活在 Lua 内存里，重启就没了。
+    // GUI 把每次扫到的点位按坐标落盘（id 会变、坐标不会），这里补回来，
+    // 否则「重启后只做一次局部扫描」会让地图上的远处点位凭空消失。
+    try {
+      const r = await fetch("/api/chest-index", { cache: "no-store" });
+      if (r.ok) {
+        const data = (await r.json()) || {};
+        const prefix = (S.acct != null && S.scene != null) ? `${S.acct}|${S.scene}|` : null;
+        if (prefix) {
+          const byKey = new Map();
+          for (const c of (S.chestScan || [])) {
+            byKey.set(`${c.x.toFixed(1)},${c.z.toFixed(1)}`, c);
+          }
+          // 2.1：宝箱不按每日周期刷新，「本期见过」没有意义。
+          // 索引里的点位一律算「历史已知」——本次扫描没看到就画成暗色问号，
+          // 只有本次 scan-chests / 实时快照里的才算当前确认存在（报告 C-05）。
+          for (const [k, rec] of Object.entries(data)) {
+            if (!k.startsWith(prefix) || !rec || typeof rec !== "object") continue;
+            const key = k.slice(prefix.length);
+            if (byKey.has(key)) continue;    // 本次扫描结果优先
+            const x = Number(rec.x), z = Number(rec.z);
+            if (!isFinite(x) || !isFinite(z)) continue;
+            byKey.set(key, { id: String(rec.id || 0), x, z,
+                             spawner: String(rec.spawner || ""), confirmed: false });
+          }
+          S.chestScan = Array.from(byKey.values());
+        }
+      }
+    } catch (_) { /* 索引不可用就只用本次扫描结果 */ }
 
     // 记忆库（蛋 / 奇波），键为 acct|map|id
     try {
@@ -1207,6 +1376,36 @@ function updateConn() {
   }
 }
 
+/* ---------------- 图层显隐（图例勾选） ---------------- */
+// 只控制绘制与 hover 命中，不改变数据轮询；设置存 localStorage 并按浏览器保留。
+const LAYER_KEY = "kibo.map.layers";
+const LAYER_IDS = ["player", "kibo", "egg", "chest", "interact", "tp", "line"];
+const L = (k) => S.layers[k] !== false;
+
+function loadLayers() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAYER_KEY) || "{}");
+    for (const k of LAYER_IDS) if (typeof raw[k] === "boolean") S.layers[k] = raw[k];
+  } catch (_) { /* 本地设置损坏就按默认全开 */ }
+}
+
+function saveLayers() {
+  try { localStorage.setItem(LAYER_KEY, JSON.stringify(S.layers)); } catch (_) {}
+}
+
+function bindLayerToggles() {
+  loadLayers();
+  document.querySelectorAll("input[data-layer]").forEach((el) => {
+    const key = el.dataset.layer;
+    el.checked = L(key);
+    el.addEventListener("change", () => {
+      S.layers[key] = el.checked;
+      saveLayers();
+      schedule();
+    });
+  });
+}
+
 function setAuto(on) {
   S.auto = !!on;
   $("#autoChk").checked = S.auto;
@@ -1238,6 +1437,7 @@ $("#btnRefresh").addEventListener("click", () => { poll(); });
 $("#autoChk").addEventListener("change", (e) => setAuto(e.target.checked));
 
 (function boot() {
+  bindLayerToggles();
   setAuto(true);
   loadMaps().then(() => {
     const [rw, rh] = S.sel ? S.sel.reference_size : [0, 0];

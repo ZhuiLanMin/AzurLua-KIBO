@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # 常量：与 docs/CONTRACT.md 一一对应，改一处必须改两处
 # ---------------------------------------------------------------------------
 
-CONTRACT_VERSION = "1.5"
+CONTRACT_VERSION = "2.6"
 
 DEFAULT_STATE = r"D:\AzurLuaModLoader\state\kibo.hudrange"
 ENV_STATE = "KIBO_STATE"
@@ -63,6 +63,9 @@ META_VALUE_RES: Dict[str, "re.Pattern[str]"] = {
     "session": RE_SESSION,
     "cycle": RE_CYCLE,
     "updated": re.compile(r"^%s$" % NUM),
+    # 2.0：账号/地图 允许出现在任何带元数据的文件里（宝箱按 acct|map|cycle 归档）
+    "acct": re.compile("^%s$" % ID),
+    "map": re.compile("^%s$" % ID),
 }
 
 # --- targets.txt ---
@@ -83,6 +86,19 @@ META_EXTRA_HEARTBEAT: Dict[str, "re.Pattern[str]"] = {
 
 # --- scan-eggs.txt（1.3 新增）---
 META_EXTRA_SCAN_EGGS: Dict[str, "re.Pattern[str]"] = {
+    "scan_id": RE_SCAN_ID,
+}
+
+# --- eggs.txt / chests.txt（1.8 新增）---
+# 只有「单位表枚举成功」的写盘才带 #snapshot=valid；读方靠它决定能不能做
+# 「缺席 = 已收集」的推断（见 CONTRACT §0.2 规则 6）。
+META_EXTRA_SNAPSHOT: Dict[str, "re.Pattern[str]"] = {
+    "snapshot": re.compile(r"^valid$"),
+}
+
+# scan-chests.txt 还带扫描标识（2.0 起与 #session/#cycle/#acct/#map 一起出现）
+META_EXTRA_SCAN_CHESTS: Dict[str, "re.Pattern[str]"] = {
+    "snapshot": re.compile(r"^valid$"),
     "scan_id": RE_SCAN_ID,
 }
 
@@ -131,6 +147,10 @@ CONTRACT_FILES: Tuple[Tuple[str, bool], ...] = (
     ("eggs.json", False),
     ("map-labels.json", False),
     ("heartbeat.txt", False),
+    ("snapshot.txt", False),
+    ("chests.txt", False),
+    ("chests-opened.txt", False),
+    ("scan-chests.txt", False),
     ("scan-progress.txt", False),
     ("scan-done.txt", False),
     ("scan-eggs.txt", False),
@@ -657,8 +677,9 @@ def check_eggs(ctx: Ctx, path: Path) -> None:
         line = raw.rstrip()
 
         # 契约 1.3：文件最前面允许 #session / #cycle / #updated 头行。
+        # 契约 1.8：额外允许 #snapshot=valid（有效快照标记）。
         if in_header and line.startswith("#"):
-            check_meta_header(ctx, res, lineno, line, {})
+            check_meta_header(ctx, res, lineno, line, META_EXTRA_SNAPSHOT)
             continue
         in_header = False
 
@@ -728,7 +749,7 @@ def check_radar(ctx: Ctx, path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 SCAN_PHASES = ("idle", "scanning", "settling", "collecting", "restoring", "done", "aborted")
-BOOL_FIELDS = ("ok", "complete", "truncated", "aoi_applied", "restore_ok")
+BOOL_FIELDS = ("ok", "complete", "truncated", "aoi_applied", "restore_ok", "cycle_ok")
 
 
 def _num_field(
@@ -794,6 +815,7 @@ def check_scan_progress(ctx: Ctx, path: Path) -> None:
             "eggs",
             "units",
             "scan_id",
+            "cycle",
             "aoi",
             "aoi_orig",
             "acct",
@@ -824,6 +846,106 @@ def check_scan_progress(ctx: Ctx, path: Path) -> None:
             ctx.error(res, lineno, "scan_id=%r 应为 <unix>-<后缀>" % value)
 
 
+def check_chests_like(ctx: Ctx, path: Path, name: str, cols: int) -> None:
+    """`chests.txt` / `chests-opened.txt` / `scan-chests.txt` 的通用校验。
+
+    三者都是「id,x,z[,spawner]」+ 元数据头行（2.0 起头行含 acct/map/cycle）。
+    宝箱数据会驱动撤点，所以格式漂移必须报错而不是静默跳过。
+    """
+    res, lines = prepare(ctx, name, False, path)
+    if res is None:
+        return
+    row_re = (
+        re.compile(r"^(%s),(%s),(%s),(%s)$" % (ID, NUM, NUM, ID))
+        if cols == 4
+        else re.compile(r"^(%s),(%s),(%s)$" % (ID, NUM, NUM))
+    )
+    seen: Dict[str, int] = {}
+    for lineno, raw in lines:
+        if raw.strip() == "":
+            res.blank_lines += 1
+            continue
+        if not check_line_prefix(ctx, res, lineno, raw):
+            continue
+        line = raw.rstrip()
+        if line.startswith("#"):
+            extra = META_EXTRA_SCAN_CHESTS if name == "scan-chests.txt" else META_EXTRA_SNAPSHOT
+            check_meta_header(ctx, res, lineno, line, extra)
+            continue
+        m = row_re.match(line)
+        if not m:
+            parts = line.split(",")
+            ctx.error(res, lineno, "字段数=%d，应为 %d（%s）"
+                      % (len(parts), cols, "id,x,z,spawner" if cols == 4 else "id,x,z"))
+            continue
+        res.data_lines += 1
+        key = "%s,%s" % (m.group(2), m.group(3))
+        if key in seen:
+            ctx.warn(res, lineno, "同一坐标重复（首次见第 %d 行）" % seen[key])
+        else:
+            seen[key] = lineno
+
+
+def check_chests(ctx: Ctx, path: Path) -> None:
+    check_chests_like(ctx, path, "chests.txt", 3)
+
+
+def check_chests_opened(ctx: Ctx, path: Path) -> None:
+    check_chests_like(ctx, path, "chests-opened.txt", 3)
+
+
+def check_scan_chests(ctx: Ctx, path: Path) -> None:
+    check_chests_like(ctx, path, "scan-chests.txt", 4)
+
+
+def check_snapshot(ctx: Ctx, path: Path) -> None:
+    """snapshot.txt：采集快照有效性声明（1.8 新增，1.9 扩为三态）。
+
+    头行走通用规则（`#session` / `#cycle` / `#updated`），正文两行：
+        state=valid|partial|invalid
+        reason=<空或短文本>
+    """
+    res, lines = prepare(ctx, "snapshot.txt", False, path)
+    if res is None:
+        return
+
+    fields: Dict[str, Tuple[int, str]] = {}
+    for lineno, raw in lines:
+        if raw.strip() == "":
+            res.blank_lines += 1
+            continue
+        if not check_line_prefix(ctx, res, lineno, raw):
+            continue
+        line = raw.rstrip()
+        if line.startswith("#"):
+            check_meta_header(ctx, res, lineno, line, {})
+            continue
+        if "=" not in line:
+            ctx.error(res, lineno, "正文应为 key=value，实际 %r" % line[:80])
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if key not in ("state", "reason"):
+            ctx.error(res, lineno, "未知字段 %r（允许：reason / state）" % key)
+            continue
+        if key in fields:
+            ctx.warn(res, lineno, "字段 %r 重复（首次在第 %d 行）" % (key, fields[key][0]))
+        fields[key] = (lineno, value)
+        res.data_lines += 1
+
+    if "state" not in fields:
+        ctx.error(res, 0, "缺少必需字段 state=（valid / partial / invalid）")
+    else:
+        lineno, value = fields["state"]
+        if value not in ("valid", "partial", "invalid"):
+            ctx.error(res, lineno,
+                      "state=%r 必须是 valid / partial / invalid（1.9 起三态）" % value)
+        elif value == "valid":
+            reason = fields.get("reason", (0, ""))[1]
+            if reason:
+                ctx.warn(res, fields["reason"][0], "state=valid 时 reason 应为空")
+
+
 def check_scan_done(ctx: Ctx, path: Path) -> None:
     """scan-done.txt：扫描完成标记（1.3 起带完整性与参数恢复语义）。"""
     res, lines = prepare(ctx, "scan-done.txt", False, path)
@@ -847,15 +969,17 @@ def check_scan_done(ctx: Ctx, path: Path) -> None:
             "truncated",
             "aoi_applied",
             "restore_ok",
+            "cycle",
+            "cycle_ok",
             "error",
         ),
     )
     if "ok" not in fields:
         ctx.error(res, 0, "缺少必需字段 ok=（0 失败 / 1 成功）")
-    # 1.3 起写方必须写这三个；旧文件没有时只警告（读方会按「旧版」拒绝提交）。
-    for key in ("complete", "truncated", "aoi_applied", "restore_ok"):
+    # 1.3 起写方必须写这几个；旧文件没有时只警告（读方会按「旧版」拒绝提交）。
+    for key in ("complete", "truncated", "aoi_applied", "restore_ok", "cycle_ok"):
         if key not in fields:
-            ctx.warn(res, 0, "缺少 %s=（1.3 写方应写；读方按旧版处理，会拒绝整表替换）" % key)
+            ctx.warn(res, 0, "缺少 %s=（写方应写；读方按旧版处理，会拒绝整表替换）" % key)
     for key in BOOL_FIELDS:
         if key not in fields:
             continue
@@ -1058,6 +1182,10 @@ CHECKERS = {
     "eggs.json": check_history,
     "map-labels.json": check_map_labels,
     "heartbeat.txt": check_heartbeat,
+    "chests.txt": check_chests,
+    "chests-opened.txt": check_chests_opened,
+    "scan-chests.txt": check_scan_chests,
+    "snapshot.txt": check_snapshot,
     "scan-progress.txt": check_scan_progress,
     "scan-done.txt": check_scan_done,
     "scan-eggs.txt": check_scan_eggs,

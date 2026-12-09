@@ -16,7 +16,7 @@
     冒烟失败会返回非 0，避免把坏二进制发出去。
 
 .PARAMETER Version
-    产品版本号。默认 1.0.2（正式封包）；临时修 bug 时仍用 1.0.1。
+    产品版本号。默认取当前产品版本（1.0.4）；`pack-release.ps1` 会显式传入同一个值。
 
 .PARAMETER Port
     冒烟用的临时端口，默认 8899。
@@ -29,7 +29,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.0.3',
+    [string]$Version = '1.0.4',
     [int]$Port = 8899,
     [switch]$SkipSmoke
 )
@@ -134,50 +134,68 @@ if (-not $SkipSmoke) {
         # 也不会因为构建机的真实目录里 has 什么而让冒烟结果飘。
         $env:KIBO_STATE = (Join-Path $RepoRoot 'fixtures\state')
 
+        # 冒烟用的 HTTP 客户端：进程内 HttpClient，不走代理、不解析 IPv6，
+        # 也**不启动子进程**（沙箱禁止捕获子进程输出，`& curl.exe` 会挂住）。
+        # PowerShell 5.1 默认不加载 System.Net.Http，必须显式引进来
+        Add-Type -AssemblyName System.Net.Http
+        $handler = New-Object System.Net.Http.HttpClientHandler
+        $handler.UseProxy = $false
+        $client = New-Object System.Net.Http.HttpClient($handler)
+        $client.Timeout = [TimeSpan]::FromSeconds(5)
+
+        function Invoke-Smoke([string]$url) {
+            # → @{ code = <int>; body = <string> }；连接失败时 code = -1
+            try {
+                $resp = $client.GetAsync($url).GetAwaiter().GetResult()
+                $body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                return @{ code = [int]$resp.StatusCode; body = $body }
+            } catch {
+                return @{ code = -1; body = '' }
+            }
+        }
+
         $proc = Start-Process -FilePath $ExePath -ArgumentList @('--port', $Port.ToString(), '--no-browser') -PassThru
         $base = 'http://127.0.0.1:' + $Port
-        # 用 curl.exe 而不是 Invoke-WebRequest：本机的 PowerShell HTTP 栈会先试 IPv6 / 走代理，
-        # 在 server 还没起来时能挂几十秒，冒烟测试会假死。
-        $curl = (Get-Command curl.exe -ErrorAction SilentlyContinue)
-        if (-not $curl) { Fail '找不到 curl.exe，无法做 HTTP 冒烟' }
 
         $ready = $false
         for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 250
-            $code = & $curl.Source -s -o NUL -w '%{http_code}' --max-time 3 ($base + '/api/health') 2>$null
-            if ("$code".Trim() -eq '200') { $ready = $true; break }
+            $r = Invoke-Smoke ($base + '/api/health')
+            if ($r.code -eq 200) { $ready = $true; break }
         }
         if (-not $ready) { Fail 'server 在 10 秒内没有起来' }
 
         # 3.1 健康检查
-        $healthRaw = & $curl.Source -s --max-time 5 ($base + '/api/health') 2>$null
-        $health = $healthRaw | ConvertFrom-Json
+        $r = Invoke-Smoke ($base + '/api/health')
+        if ($r.code -ne 200) { Fail ('/api/health 返回 ' + $r.code) }
+        $health = $r.body | ConvertFrom-Json
         if (-not $health.ok) { Fail '/api/health 返回 ok=false' }
         Write-Host ('  health        : ok, stateDir=' + $health.stateDirName + ' (' + $health.stateDirSource + '), contract=' + $health.contractVersion) -ForegroundColor DarkGray
 
         # 3.2 heartbeat 必须是 200（1.0.2 的旧二进制在这里被拒）
-        $hbCode = & $curl.Source -s -o NUL -w '%{http_code}' --max-time 5 ($base + '/api/state?file=heartbeat.txt') 2>$null
-        if ("$hbCode".Trim() -ne '200') { Fail ('/api/state?file=heartbeat.txt 返回 ' + $hbCode) }
-        $hbBody = & $curl.Source -s --max-time 5 ($base + '/api/state?file=heartbeat.txt') 2>$null
-        # 注意：$array -notmatch 返回的是"不匹配的元素数组"，非空即真，必须先 join 成字符串
-        $hbText = ($hbBody -join "`n")
-        if ($hbText -notmatch '#ts=') { Fail 'heartbeat.txt 内容里没有 #ts=（白名单放行了但内容不对）' }
+        $r = Invoke-Smoke ($base + '/api/state?file=heartbeat.txt')
+        if ($r.code -ne 200) { Fail ('/api/state?file=heartbeat.txt 返回 ' + $r.code) }
+        if ($r.body -notmatch '#ts=') { Fail 'heartbeat.txt 内容里没有 #ts=（白名单放行了但内容不对）' }
         Write-Host '  heartbeat     : 200, 含 #ts=' -ForegroundColor DarkGray
 
         # 3.3 越界路径必须被拒绝
-        $badCode = & $curl.Source -s -o NUL -w '%{http_code}' --max-time 5 ($base + '/api/state?file=..%2F..%2Fenabled.ini') 2>$null
-        if ("$badCode".Trim() -eq '200') { Fail '越界路径 ..%2F..%2Fenabled.ini 没有被拒绝' }
-        Write-Host ('  越界路径      : 已拒绝 (' + "$badCode".Trim() + ')') -ForegroundColor DarkGray
+        $r = Invoke-Smoke ($base + '/api/state?file=..%2F..%2Fenabled.ini')
+        if ($r.code -eq 200) { Fail '越界路径 ..%2F..%2Fenabled.ini 没有被拒绝' }
+        Write-Host ('  越界路径      : 已拒绝 (' + $r.code + ')') -ForegroundColor DarkGray
 
         # 3.4 内部看板路由必须不存在：对外包的 map_server 不注册这些接口。
-        # 这条是回归保护 —— 防止哪天又把 board_server 的处理器带进发行版。
         foreach ($p in @('/api/board', '/api/board/')) {
-            $boardCode = & $curl.Source -s -o NUL -w '%{http_code}' --max-time 5 ($base + $p) 2>$null
-            if ("$boardCode".Trim() -ne '404') {
-                Fail ('内部路由 ' + $p + ' 返回 ' + "$boardCode".Trim() + '（对外包必须是 404）')
+            $r = Invoke-Smoke ($base + $p)
+            if ($r.code -ne 404) {
+                Fail ('内部路由 ' + $p + ' 返回 ' + $r.code + '（对外包必须是 404）')
             }
         }
         Write-Host '  内部路由      : /api/board 与 /api/board/ 均 404' -ForegroundColor DarkGray
+
+        # 3.5 地图数据接口（外发版必须能出图）
+        $r = Invoke-Smoke ($base + '/api/maps')
+        if ($r.code -ne 200) { Fail ('/api/maps 返回 ' + $r.code) }
+        Write-Host '  maps          : 200' -ForegroundColor DarkGray
 
         $smokeNote = 'passed'
     }
@@ -217,7 +235,7 @@ $mline = New-Object System.Collections.ArrayList
 [void]$mline.Add(('{0,-20} {1,12}  {2}' -f 'file', 'bytes', 'sha256'))
 [void]$mline.Add(('{0,-20} {1,12}  {2}' -f 'kibo-server.exe', $size, $sha))
 [void]$mline.Add('')
-[void]$mline.Add('NOTE: version = product version (temp builds stay 1.0.1; 1.0.2 = official seal).')
+[void]$mline.Add('NOTE: version = product version; buildId identifies this exact binary.')
 [void]$mline.Add('buildId is the identity of this exact binary.')
 $mline | Set-Content -LiteralPath $manifest -Encoding UTF8
 

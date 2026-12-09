@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    打包 kibo_tool.py 为 Windows onedir 可执行程序（kibo-tool.exe）。
+    打包 kibo_ui.py 为 Windows onedir 可执行程序（kibo-tool.exe）。
 
 .DESCRIPTION
     流程：
@@ -52,7 +52,7 @@ param(
     [string]$Python,
     [string]$DistRoot,
     [string]$BuildRoot,
-    [string]$Version = '1.0.3',
+    [string]$Version = '1.0.4',
     [switch]$Clean,
     [switch]$NoUpx
 )
@@ -304,7 +304,7 @@ $dirBytes = 0
 foreach ($f in $dirFiles) { $dirBytes += $f.Length }
 
 # ---------------------------------------------------------------------------
-# 生成构建清单（版本号由 -Version 传入；1.0.3 = 当前正式构建）
+# 生成构建清单（版本号由 -Version 传入；1.0.4 = 当前正式构建）
 # ---------------------------------------------------------------------------
 $buildId  = Get-Date -Format 'yyyyMMdd-HHmm'
 $manifest = Join-Path $DistDir 'RELEASE-MANIFEST.txt'
@@ -335,11 +335,28 @@ foreach ($f in ($dirFiles | Where-Object { $_.DirectoryName -eq $DistDir -and $_
 [void]$mline.Add('')
 [void]$mline.Add('## _internal/ deps: ' + $dirFiles.Count + ' files, ' + [math]::Round($dirBytes / 1MB, 2) + ' MB')
 [void]$mline.Add('')
-[void]$mline.Add('NOTE: version = product version (1.0.3 = current official build).')
+[void]$mline.Add('NOTE: version = product version (1.0.4 = current official build).')
 [void]$mline.Add('buildId is the identity of this exact binary.')
 [void]$mline.Add('They move together only when we cut the official release.')
 [void]$mline.Add('')
 $mline | Set-Content -LiteralPath $manifest -Encoding UTF8
+
+# 完整性级别兜底 + 自检：如果构建目录（或 exe 本身）被沙箱/安全软件标成 Low Mandatory Level，
+# 从它启动的进程也会是 Low，写 AzurLua 的 config 会直接 Access is denied
+# （2026-12-07 实测就是 E-301，排查了很久才定位到 IL）。这里构建完统一拉回 Medium 并断言。
+try {
+    & icacls $ExePath /setintegritylevel Medium 2>&1 | Out-Null
+    $ilLine = (& icacls $ExePath 2>&1 | Select-String 'Mandatory' | Select-Object -First 1)
+    if ($ilLine -and ($ilLine -match 'Low Mandatory Level')) {
+        Write-Host ''
+        Write-Host '  完整性 : 仍是 Low —— exe 会以低权限运行，写不了 AzurLua 配置（E-301）' -ForegroundColor Red
+        Write-Host ('            ' + $ilLine) -ForegroundColor DarkGray
+        Fail '构建产物的完整性级别是 Low，拒绝交付（见 docs/kb/16-release-gate.md）' 4
+    }
+    Write-Host '  完整性 : Medium（已确认非 Low）' -ForegroundColor DarkGray
+} catch {
+    Write-Host '  完整性 : 自检异常（可能不影响，但请留意 E-301）' -ForegroundColor Yellow
+}
 
 Write-Host ''
 Write-Host '打包完成' -ForegroundColor Green

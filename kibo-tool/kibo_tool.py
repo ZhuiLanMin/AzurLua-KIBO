@@ -433,7 +433,12 @@ def path_report():
 
 resolve_paths()
 REFRESH_MS = 300
-
+# ---- 宝箱「已不存在」判定（GUI 侧补 mod 的盲区）----
+# mod 只能发现「本会话见过、后来又消失」的点位；第一次走近时就已经没了的点位
+# （在别的机器/别的时段开的）它完全没有记忆。GUI 用同一条证据链补上：
+# 快照有效 + 玩家在 CHEST_GONE_RADIUS 内 + 连续 CHEST_GONE_ROUNDS 轮不在实时列表。
+CHEST_GONE_RADIUS = 20.0
+CHEST_GONE_ROUNDS = 3
 # ---- 建库（扫描）参数 ----
 SCAN_EST_SECONDS = 25.0   # 进度条估算时长（mod 侧实测约 20~25 秒）
 SCAN_TIMEOUT = 60.0       # 等待 scan-done 的上限
@@ -464,11 +469,11 @@ MAP_NAMES = {'100': '新芽山谷', '101': '弗利斯城邦', '200': '夏露露�
 # 旧版地图字母别名（A/B/C…），读到时不覆盖内置真名
 LEGACY_MAP_LETTER = re.compile(r'^[A-Z]+[0-9]*$')
 
-MAX_KIBO_FULL = 5      # 奇波 ≤5 只：全部显示
-MAX_KIBO_DETAIL = 4    # 奇波 >5 只：只显示距离最近的 4 只详情
+MAX_KIBO_FULL = 4      # 奇波 ≤4 只：全部显示
+MAX_KIBO_DETAIL = 3    # 奇波 >4 只：只显示距离最近的 3 只详情
 MAX_ITEM_ROWS = 3      # 单一 sId 类别的明细条数
 MAX_SID_GROUPS = 6     # 多 sId 类别的分组条数
-MAX_EGG_ROWS = 6       # 蛋表最多显示行数（与 GUI 实际行数一致，其余折叠为「…另有 N 个」）
+MAX_EGG_ROWS = 4       # 蛋表最多显示行数（与 GUI 实际行数一致，其余折叠为「…另有 N 个」）
 EGG_CACHE_SECONDS = 1.5  # eggs.json 缓存时长（避免每帧解析大文件）
 DEFAULT_ALPHA = 0.88
 
@@ -564,14 +569,61 @@ def read_player():
     return None, None, None
 
 
-def read_kibos():
-    """返回 (acct, mapid, rows)；rows 元素为 (id, x, y, z)。"""
+def read_kibos(with_meta=False):
+    """解析 targets.txt → (acct, mapid, rows[, meta])；rows 元素为 (id, x, y, z)。
+
+    ``with_meta=True`` 时多返回一个 dict，用来区分「合法的空列表」和「读取失败/格式不完整」：
+
+    | meta 字段 | 含义 |
+    | --- | --- |
+    | ``ok`` | True 表示这是一份可采信的完整快照（有 session/cycle 头且没有坏行） |
+    | ``error`` | ok=False 时的原因，直接给人看 |
+    | ``has_session`` / ``has_cycle`` | 是否带 1.3+ 的元数据头 |
+    | ``data_lines`` / ``bad_lines`` | 数据行数 / 解析失败的行数 |
+
+    为什么不能直接 ``read_text``：``read_text`` 读不到时返回空字符串，
+    于是「文件不存在」「IO 失败」「合法空快照」三者无法区分——而删除奇波记忆
+    恰恰必须依赖这个区分（否则 targets 读失败会被当成「目标都没了」）。
+    """
     acct, mapid = '0', '0'
     rows = []
+    meta = {'ok': False, 'error': '', 'has_session': False, 'has_cycle': False,
+            'data_lines': 0, 'bad_lines': 0}
+
+    def _done():
+        if with_meta:
+            return acct, mapid, rows, meta
+        return acct, mapid, rows
+
+    path = state_file('targets.txt')
+    if not path:
+        meta['error'] = '找不到 targets.txt'
+        return _done()
     try:
-        for line in read_text('targets.txt').splitlines():
-            s = line.strip()
-            if not s:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            text = f.read()
+    except Exception as e:
+        meta['error'] = '%s: %s' % (type(e).__name__, e)
+        return _done()
+
+    if not text.strip():
+        meta['error'] = 'targets.txt 是空文件'
+        return _done()
+
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith('#'):
+            m = re.match(r'#session=(\S+)', s)
+            if m:
+                meta['has_session'] = True
+                meta['session'] = m.group(1)
+                continue
+            m = re.match(r'#cycle=(\S+)', s)
+            if m:
+                meta['has_cycle'] = True
+                meta['cycle'] = m.group(1)
                 continue
             m = re.match(r'#acct=(\S+)', s)
             if m:
@@ -581,20 +633,646 @@ def read_kibos():
             if m:
                 mapid = m.group(1)
                 continue
-            parts = s.split(',')
-            if len(parts) < 4:
+            continue
+        parts = s.split(',')
+        if len(parts) < 4:
+            meta['bad_lines'] += 1
+            continue
+        try:
+            kid = int(float(parts[0]))
+            kx = float(parts[1])
+            ky = float(parts[2])
+            kz = float(parts[3])
+        except Exception:
+            meta['bad_lines'] += 1
+            continue
+        rows.append((kid, kx, ky, kz))
+        meta['data_lines'] += 1
+
+    if meta['bad_lines'] > 0:
+        meta['error'] = 'targets.txt 有 %d 行无法解析' % meta['bad_lines']
+    elif not (meta['has_session'] or meta['has_cycle']):
+        meta['error'] = 'targets.txt 缺少 #session/#cycle 头，不能确认是完整快照'
+    else:
+        meta['ok'] = True
+    return _done()
+
+
+def read_chests_snapshot(name='chests.txt', with_spawner=False, now=None):
+    """把宝箱类文件读成**结构化快照**，而不是静默折叠成空列表。
+
+    返回 dict：
+
+    ``ok``         文件可读、头行合法、所有数据行都能解析
+    ``rows``       ``[(id, x, z)]`` 或带 spawner
+    ``bad_lines``  解析失败 / 头行出现在正文之后的行数
+    ``session`` / ``acct`` / ``map`` / ``cycle`` / ``snapshot``   头行原值
+    ``updated``    ``#updated`` 的数值（没有则 None）
+    ``age``        ``#updated`` 距今秒数
+    ``error``      ``ok=False`` 的原因
+
+    ``ok`` 只说明「文件本身可信」；是否属于当前账号/地图/会话，
+    还要再走 :func:`chests_snapshot_usable`。
+    """
+    path = state_file(name)
+    out = {'ok': False, 'rows': [], 'bad_lines': 0, 'session': '', 'acct': '',
+           'map': '', 'cycle': '', 'updated': None, 'snapshot': '',
+           'age': None, 'error': ''}
+    if not path:
+        out['error'] = '没有可用的状态目录'
+        return out
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            text = f.read()
+    except FileNotFoundError:
+        out['error'] = '文件不存在'
+        return out
+    except Exception as exc:
+        out['error'] = '读取失败：%s' % exc
+        return out
+
+    rows = []
+    seen = set()
+    meta = {}
+    body_started = False
+    for line in text.splitlines():
+        t = line.strip()
+        if not t:
+            continue
+        if t.startswith('#'):
+            if body_started:
+                out['bad_lines'] += 1      # 头行夹在正文里 → 文件不干净
+                continue
+            body = t[1:]
+            if '=' in body:
+                k, v = body.split('=', 1)
+                meta[k.strip()] = v.strip()
+            continue
+        body_started = True
+        parts = [p.strip() for p in t.split(',')]
+        if len(parts) < 3:
+            out['bad_lines'] += 1
+            continue
+        try:
+            chest_id = int(float(parts[0]))
+            x = float(parts[1])
+            z = float(parts[2])
+        except Exception:
+            out['bad_lines'] += 1
+            continue
+        key = '%.1f,%.1f' % (x, z)
+        if key in seen:
+            continue
+        seen.add(key)
+        if with_spawner:
+            try:
+                sp = int(float(parts[3]))
+            except Exception:
+                sp = 0
+            rows.append((chest_id, x, z, sp))
+        else:
+            rows.append((chest_id, x, z))
+
+    out['rows'] = rows
+    out['session'] = str(meta.get('session') or '')
+    out['acct'] = str(meta.get('acct') or '')
+    out['map'] = str(meta.get('map') or '')
+    out['cycle'] = str(meta.get('cycle') or '')
+    out['snapshot'] = str(meta.get('snapshot') or '')
+    if 'updated' in meta:
+        try:
+            out['updated'] = float(meta['updated'])
+        except Exception:
+            out['updated'] = None
+    if out['updated'] is not None:
+        out['age'] = max(0.0, float(now or time.time()) - out['updated'])
+    if out['bad_lines']:
+        out['error'] = '%d 行无法解析' % out['bad_lines']
+        return out
+    out['ok'] = True
+    return out
+
+
+def chests_snapshot_usable(snap, acct, mapid, session=None, now=None,
+                           require_snapshot=True, max_age=None):
+    """一份宝箱快照能不能当「当前实时缺席证据」→ ``(usable, reason)``。
+
+    **fail-closed**：任何一项不确定都返回 False。调用方据此清空缺席计数、
+    不写 opened —— 宁可这一轮不撤点，也不能把「没拿到数据」当成「箱子没了」。
+    """
+    if not isinstance(snap, dict):
+        return False, '没有快照'
+    if not snap.get('ok'):
+        return False, snap.get('error') or '文件不可用'
+    if snap.get('bad_lines'):
+        return False, '有无法解析的数据行'
+    if require_snapshot and str(snap.get('snapshot') or '') != 'valid':
+        return False, '缺少 #snapshot=valid'
+    if snap.get('updated') is None:
+        return False, '缺少 #updated'
+    age = snap.get('age')
+    limit = SNAPSHOT_MAX_AGE if max_age is None else float(max_age)
+    if age is None or age > limit:
+        return False, '#updated 已过期'
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    if not a or not m:
+        return False, '当前账号/地图未知'
+    if str(snap.get('acct') or '') != a:
+        return False, '账号不一致'
+    if str(snap.get('map') or '') != m:
+        return False, '地图不一致'
+    sess = str(session or '')
+    snap_sess = str(snap.get('session') or '')
+    if require_snapshot and not snap_sess:
+        return False, '缺少 #session'
+    if sess and snap_sess and snap_sess != sess:
+        return False, '会话不一致'
+    return True, ''
+
+
+def chest_gone_evidence(live_snap, acct, mapid, heartbeat, snapshot_state,
+                        snapshot_meta=None, now=None):
+    """「可以据此判宝箱已消失」的完整证据链 → ``(usable, reason)``。
+
+    这是 GUI 每轮轮询的实际判断入口，抽出来是为了能离线回归。
+
+    必须具备（缺一不可，否则 fail-closed）：
+
+      1. 全局 ``snapshot.txt`` 是 ``valid``（枚举成功）；
+      2. ``heartbeat.txt`` 存在、在 ``HEARTBEAT_MAX_AGE`` 内、``state=world``
+         —— 游戏退出/加载/回标题时 heartbeat 会停或不是 world，
+         此时文件可能还停在窗口内，绝不能当成「当前采集仍可信」；
+      3. heartbeat 的 session 存在，且 acct / map 与当前上下文一致；
+      4. ``snapshot.txt`` 的 session 与 heartbeat 一致；
+      5. ``chests.txt`` 整份可信（可读 / 无坏行 / #snapshot=valid /
+         #updated 未过期 / 账号地图会话都与当前一致）。
+
+    任何一条不满足都返回 False —— 调用方必须清空缺席计数、不写 opened。
+    """
+    if str(snapshot_state or '') != 'valid':
+        return False, '采集状态=%s' % (snapshot_state or '?')
+
+    hb = heartbeat if isinstance(heartbeat, dict) else {}
+    if not hb:
+        return False, '缺少 heartbeat（无法确认游戏在线）'
+    if heartbeat_fresh(hb, HEARTBEAT_MAX_AGE, now) is not True:
+        return False, 'heartbeat 已超时'
+    if str(hb.get('state') or '').strip().lower() != 'world':
+        return False, '游戏状态=%s（不在世界）' % (hb.get('state') or '?')
+    hb_sess = str(hb.get('session') or '')
+    if not hb_sess:
+        return False, 'heartbeat 缺 session'
+
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    hb_acct = _norm_token(hb.get('acct'))
+    hb_map = _norm_token(hb.get('map'))
+    if hb_acct and a and hb_acct != a:
+        return False, 'heartbeat 账号与当前不一致'
+    if hb_map and m and hb_map != m:
+        return False, 'heartbeat 地图与当前不一致'
+
+    if isinstance(snapshot_meta, dict):
+        s_sess = str(snapshot_meta.get('session') or '')
+        if s_sess and s_sess != hb_sess:
+            return False, 'snapshot 会话与 heartbeat 不一致'
+
+    return chests_snapshot_usable(live_snap, acct, mapid, hb_sess, now=now)
+
+
+def read_chests(name='chests.txt', with_spawner=False):
+    """解析紫色宝箱快照，返回 [(id, x, z)] 或 [(id, x, z, spawner)]。
+
+    `chests.txt`     = 当前 AOI 内加载着的宝箱（实时，每 0.25 秒刷新）
+    `scan-chests.txt`= 扫描建库得到的全图清单（带 spawner 列，这里忽略）
+    两处格式前 3 列一致：`id,x,z`。刷新时间刻意不记录——刷新由服务端驱动。
+    """
+    rows = []
+    seen = set()
+    try:
+        for line in read_text(name).splitlines():
+            s = line.strip()
+            if not s or s.startswith('#'):
+                continue
+            parts = [p.strip() for p in s.split(',')]
+            if len(parts) < 3:
                 continue
             try:
-                kid = int(float(parts[0]))
-                kx = float(parts[1])
-                ky = float(parts[2])
-                kz = float(parts[3])
+                chest_id = int(float(parts[0]))
+                x = float(parts[1])
+                z = float(parts[2])
             except Exception:
                 continue
-            rows.append((kid, kx, ky, kz))
+            key = '%.1f,%.1f' % (x, z)
+            if key in seen:
+                continue
+            seen.add(key)
+            if with_spawner:
+                spawner = 0
+                if len(parts) > 3:
+                    try:
+                        spawner = int(float(parts[3]))
+                    except Exception:
+                        spawner = 0
+                rows.append((chest_id, x, z, spawner))
+            else:
+                rows.append((chest_id, x, z))
     except Exception:
         pass
-    return acct, mapid, rows
+    return rows
+
+
+# mod 的 write_snapshot 只在「状态变化」或「每 5 秒」写一次，
+# 新鲜度阈值必须留 2 倍余量；设 6 秒会卡在边界上，
+# GUI 每 0.3 秒轮询就会间歇报「采集状态=invalid（已 N 秒未更新）」。
+# 删除判定本身安全（invalid 只暂停、不误删），但提示会误导用户。
+SNAPSHOT_MAX_AGE = 10.0
+
+
+def read_snapshot(now=None):
+    """读 `snapshot.txt` → ``(state, reason, age)``。
+
+    ``state`` 取值 ``valid`` / ``partial`` / ``invalid`` / ``missing``；
+    ``age`` 是 ``#updated`` 距今的秒数（``None`` 表示文件里没有该头行）。
+
+    **为什么需要这个文件**（复审第 3 轮 P1）：`eggs.txt` / `chests.txt` 在采集
+    无效时不会被重写（保留上一份有效内容），读方只看正文分不清「此刻真的没有
+    目标」和「根本没采到」。mod 每 5 秒声明一次当前状态，这里据此把关。
+
+    1.9 起多一个 ``partial``：枚举撞上 20000 上限被截断。它代表「数据能用、
+    但不完整」，**同样不允许**用于缺席推断——调用方只应把 ``valid`` 当可用。
+
+    缺失 / 没有 ``#updated`` / 超过 ``SNAPSHOT_MAX_AGE`` 一律按 ``invalid`` 处理
+    —— 「拿不到声明」不能当成「采集正常」，这是 fail-closed。
+    """
+    if now is None:
+        now = time.time()
+    text = read_text('snapshot.txt')
+    if not text or not text.strip():
+        return 'missing', '没有 snapshot.txt（旧版 mod？）', None
+    state = ''
+    reason = ''
+    age = None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith('#updated='):
+            try:
+                age = max(0.0, now - float(s.split('=', 1)[1]))
+            except Exception:
+                age = None
+            continue
+        if s.startswith('#'):
+            continue
+        if s.startswith('state='):
+            state = s.split('=', 1)[1].strip().lower()
+        elif s.startswith('reason='):
+            reason = s.split('=', 1)[1].strip()
+    if state not in ('valid', 'partial', 'invalid'):
+        return 'missing', 'snapshot.txt 没有 state 行', age
+    if age is None:
+        return 'invalid', 'snapshot.txt 缺 #updated', None
+    if age > SNAPSHOT_MAX_AGE:
+        return 'invalid', 'snapshot.txt 已 %.0f 秒未更新' % age, age
+    return state, reason, age
+
+
+CHESTS_OPENED_NAME = 'chests-opened.json'
+
+
+def chests_opened_path():
+    return state_file(CHESTS_OPENED_NAME)
+
+
+def load_chests_opened():
+    """读「已开启宝箱」持久表：{ "acct|map|id": 1 }。损坏时返回空表（不抛）。"""
+    path = chests_opened_path()
+    if not path:
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_chests_opened(data):
+    """原子写回；失败只返回 False（这份表丢了只会让已开点位重新出现，不会误删）。"""
+    path = chests_opened_path()
+    if not path:
+        return False
+    tmp = path + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8', newline='') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
+def backup_chests_opened(suffix='bak-nocycle'):
+    """把当前 chests-opened.json 复制一份（迁移/清理前留底）。失败返回 None。"""
+    path = chests_opened_path()
+    if not path or not os.path.exists(path):
+        return None
+    dst = path + '.' + suffix
+    try:
+        shutil.copy2(path, dst)
+        return dst
+    except Exception:
+        return None
+
+
+def near_gone_chests(index_pts, live_coords, opened_coords, px, pz, miss,
+                     rounds=None, radius=None):
+    """宝箱「玩家走到 20 米内、连续几轮都不在实时列表」→ 判为已消失。
+
+    这是 GUI 侧用来补 mod 盲区的：mod 的 `track()` 只能发现「本会话见过、后来又消失」，
+    如果第一次走近时它就已经没了（在别的机器/别的时段开的），mod 根本没有它的记忆。
+
+    - ``index_pts``     ``[(id, x, z, seen)]``（来自 :func:`chest_index_points`）
+    - ``live_coords``   实时快照里的坐标集合 ``{"x,z"}``
+    - ``opened_coords`` 已经撤掉的坐标集合 ``{"x,z"}``
+    - ``miss``          ``{coord: 连续缺失轮数}``，**原地更新**
+    返回本轮应判为已消失的 ``[(id, x, z)]``（调用方写入开启表）。
+    """
+    rounds = CHEST_GONE_ROUNDS if rounds is None else rounds
+    radius = CHEST_GONE_RADIUS if radius is None else radius
+    gone = []
+    if px is None or pz is None:
+        return gone
+    for cid, cx, cz, _seen in index_pts or ():
+        k = "%.1f,%.1f" % (cx, cz)
+        if k in live_coords or k in opened_coords:
+            miss.pop(k, None)
+            continue
+        if math.hypot(cx - px, cz - pz) > radius:
+            miss.pop(k, None)
+            continue
+        n = miss.get(k, 0) + 1
+        miss[k] = n
+        if n >= rounds:
+            miss.pop(k, None)
+            gone.append((cid, cx, cz))
+    return gone
+
+
+def merge_chests_opened(data, acct, mapid, from_rows, visible_coords):
+    """把 mod 本会话发现的已开启并入持久表，并把「此刻真的加载着」的坐标移出。
+
+    **键 = `acct|map|x,z`**（2.1 去掉了 2.0 的周期段）：宝箱是**玩家个人浮动刷新**——
+    开启后经过游戏自己设定的时间才回来，不同箱子时点不同，**不绑定每日 04:00**。
+    所以开启状态不能随世界周期重置；它只在「后续扫描/实时又看到这个箱子」时撤销。
+
+    - ``from_rows``       mod 的 chests-opened.txt 解析结果 [(id, x, z)]
+    - ``visible_coords``  当前 AOI / 本次扫描里实际看到的宝箱坐标集合 {"x,z"}
+    """
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    if not a or not m or a == '0' or m == '0':
+        return False
+    prefix = '%s|%s|' % (a, m)
+    changed = False
+    for row in from_rows or ():
+        try:
+            _cid, x, z = row[0], float(row[1]), float(row[2])
+        except Exception:
+            continue
+        k = '%s%.1f,%.1f' % (prefix, x, z)
+        if k not in data:
+            data[k] = 1
+            changed = True
+    for coord in visible_coords or ():
+        k = prefix + str(coord)
+        if k in data:
+            data.pop(k, None)
+            changed = True
+    return changed
+
+
+def migrate_cycle_keyed_opened(data):
+    """把 2.0 期间写下的 `acct|map|cycle|x,z` 转成 `acct|map|x,z`。
+
+    2.0 按每日周期隔离开启状态是错的（宝箱不绑定每日刷新），带周期段的键会让
+    同一个箱子在周期切换后变成两条记录、并且新周期「忘记」已经开过。返回迁移条数。
+    """
+    moved = 0
+    for k in list(data.keys()):
+        if not isinstance(k, str):
+            continue
+        parts = k.split('|')
+        if len(parts) != 4:
+            continue
+        acct_s, map_s, cyc, coord = parts
+        if len(cyc) != 8 or not cyc.isdigit() or ',' not in coord:
+            continue
+        data.pop(k, None)
+        nk = '%s|%s|%s' % (acct_s, map_s, coord)
+        if nk not in data:
+            data[nk] = 1
+        moved += 1
+    return moved
+
+
+def prune_old_cycles(data, acct, mapid, keep_cycle):
+    """**已停用**（2.1）。宝箱不按每日周期重置，这里保留空实现避免旧调用方崩。
+
+    真正的「重新出现」由 :func:`merge_chests_opened` 的 ``visible_coords`` 完成。
+    """
+    return 0
+
+
+def migrate_legacy_opened(data):
+    """清掉更早版本里「按 id」的键（`acct|map|id`），它们无法对应到任何坐标点位。"""
+    drop = []
+    for k in list(data.keys()):
+        if not isinstance(k, str):
+            continue
+        parts = k.split('|')
+        if len(parts) != 3:
+            continue
+        if ',' not in parts[2] and parts[2].isdigit():
+            drop.append(k)
+    for k in drop:
+        data.pop(k, None)
+    return len(drop)
+
+
+def chests_opened_coords(acct, mapid):
+    """给地图/界面用：当前账号+地图下已开启宝箱的坐标集合（"x,z"）。
+
+    不带周期（2.1）：开启状态一直有效，直到后续扫描/实时**再次发现**该点位。
+    """
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    if not a or not m:
+        return set()
+    prefix = '%s|%s|' % (a, m)
+    out = set()
+    for k in load_chests_opened():
+        if isinstance(k, str) and k.startswith(prefix):
+            tail = k[len(prefix):]
+            if ',' in tail:          # 只认坐标键，兼容残留的 id 键
+                out.add(tail)
+    return out
+
+
+CHEST_INDEX_NAME = 'chest-index.json'
+
+
+def chest_index_path():
+    return state_file(CHEST_INDEX_NAME)
+
+
+def load_chest_index():
+    """读「全图宝箱点位索引」：{ "acct|map|x,z": {"id":,"x":,"z":,"spawner":,"seen":} }。
+
+    为什么要这份文件（复审 P2-3）：全图点位并集原本只存在 Lua 进程的
+    ``chestScan.mem`` 里，而 AzurLua 只给 ``ctx.write_state``、没有读 state 的接口，
+    mod 重启后无法恢复。于是「多次扫描累积」的承诺活不过一次重启：远处只在
+    局部扫描里出现过的点位会从地图和建库清单里消失。
+
+    这里由 GUI 负责持久化，按坐标做键（同 BUG-062：WorldMapId 每次登录都会变）。
+    损坏或缺失时返回空表，不影响启动。
+    """
+    path = chest_index_path()
+    if not path:
+        return {}
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_chest_index(data):
+    """原子写回；失败只返回 False（这份表丢了只影响「跨重启仍显示远处点位」）。"""
+    path = chest_index_path()
+    if not path:
+        return False
+    tmp = path + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8', newline='') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
+def merge_chest_index(data, acct, mapid, rows, now=None):
+    """把一次扫描的宝箱点位并入索引。同坐标**覆盖为最新 id**（id 会变，坐标不会）。
+
+    - ``rows`` 可以是 ``[(id,x,z)]`` 或带 spawner 的 ``[(id,x,z,spawner)]``
+    - 返回是否有变化（调用方据此决定是否落盘）
+    """
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    if not a or not m or a == '0' or m == '0':
+        return False
+    prefix = '%s|%s|' % (a, m)
+    stamp = int(now if now is not None else time.time())
+    changed = False
+    for row in rows or ():
+        try:
+            cid = int(float(row[0]))
+            x = float(row[1])
+            z = float(row[2])
+        except Exception:
+            continue
+        spawner = 0
+        if len(row) > 3:
+            try:
+                spawner = int(float(row[3]))
+            except Exception:
+                spawner = 0
+        k = '%s%.1f,%.1f' % (prefix, x, z)
+        old = data.get(k)
+        rec = {'id': cid, 'x': round(x, 1), 'z': round(z, 1),
+               'spawner': spawner, 'seen': stamp}
+        if not isinstance(old, dict):
+            data[k] = rec
+            changed = True
+            continue
+        if int(old.get('id') or 0) != cid or int(old.get('spawner') or 0) != spawner:
+            data[k] = rec
+            changed = True
+        else:
+            old['seen'] = stamp
+    return changed
+
+
+def cycle_start_ts(cycle=None):
+    """某个世界刷新周期开始的时刻（该日 04:00 UTC+8）→ unix 秒。
+
+    cycle 为空或格式不对时返回 None（调用方不得据此判断「本周期」）。
+    """
+    cyc = str(cycle or '').strip()
+    if not re.match(r'^\d{8}$', cyc):
+        return None
+    try:
+        base = datetime(int(cyc[:4]), int(cyc[4:6]), int(cyc[6:]),
+                        4, 0, tzinfo=timezone(timedelta(hours=8)))
+        return base.timestamp()
+    except Exception:
+        return None
+
+
+def chest_index_points(acct, mapid, with_seen=False):
+    """给面板/地图用：当前账号+地图下已发现的全图点位。
+
+    默认 ``[(id, x, z)]``；``with_seen=True`` 时返回 ``[(id, x, z, seen)]``，
+    ``seen`` 是最近一次观察到它的 unix 秒（缺失为 0）。
+    调用方用它区分「本周期确认过」和「只在以前发现过」。
+    """
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    if not a or not m:
+        return []
+    prefix = '%s|%s|' % (a, m)
+    out = []
+    for k, rec in load_chest_index().items():
+        if not (isinstance(k, str) and k.startswith(prefix)):
+            continue
+        if not isinstance(rec, dict):
+            continue
+        try:
+            seen = int(float(rec.get('seen') or 0))
+        except Exception:
+            seen = 0
+        try:
+            if with_seen:
+                out.append((int(rec.get('id') or 0), float(rec['x']),
+                            float(rec['z']), seen))
+            else:
+                out.append((int(rec.get('id') or 0), float(rec['x']), float(rec['z'])))
+        except Exception:
+            continue
+    out.sort(key=lambda r: r[0])
+    return out
 
 
 def read_interacts():
@@ -974,10 +1652,38 @@ def set_ini_value(key, value, retries=8):
         if proc.returncode == 0:
             return True, '', ''
         tail = ' '.join(_decode_console(proc.stderr or b'').split())[:120]
-        return False, 'PowerShell 兜底失败（返回码 %d）：%s' % (proc.returncode, tail), 'E-301'
+        # 把前两步的真实错误一起带回去，否则弹窗里只剩 PowerShell 这一句，
+        # 看不到「原子替换 / 直写」到底为什么失败（排查时被这条盖掉过）。
+        msg = '%s；PowerShell 兜底失败（返回码 %d）：%s' % (err, proc.returncode, tail)
+        _log_ini_error(key, value, msg)
+        return False, msg, 'E-301'
     except Exception as e3:
         err = '%s；PowerShell 兜底异常: %s: %s' % (err, type(e3).__name__, e3)
+    _log_ini_error(key, value, err)
     return False, err, 'E-301'
+
+
+def _log_ini_error(key, value, err):
+    """写入失败时留一份带时间戳的诊断记录。
+
+    优先写状态目录（GUI 在那里确定有写权限，eggs.json 就写在那）；
+    状态目录不可用时退回临时目录。
+    """
+    line = '[%s] key=%s value=%s\n  INI_PATH=%s\n  %s\n\n' % (
+        time.strftime('%Y-%m-%d %H:%M:%S'), key, value, INI_PATH, err)
+    for base in (STATE, None):
+        try:
+            if base is None:
+                import tempfile
+                base = tempfile.gettempdir()
+            if not base:
+                continue
+            path = os.path.join(base, 'gui-ini.log')
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(line)
+            return
+        except Exception:
+            continue
 
 
 # --------------------------------------------------------------------------
@@ -1100,6 +1806,92 @@ def cycle_from_clock_utc8(now=None):
     except Exception:
         ts = time.time()
     return time.strftime('%Y%m%d', time.gmtime(ts + 8 * 3600 - 4 * 3600))
+
+
+def backup_known_json(suffix='bak-stale'):
+    """把当前 known.json 复制一份（跨周期清理前留底）。失败返回 None。"""
+    path = state_file('known.json')
+    if not path or not os.path.exists(path):
+        return None
+    dst = path + '.' + suffix
+    try:
+        shutil.copy2(path, dst)
+        return dst
+    except Exception:
+        return None
+
+
+def _prune_stale_records(data, acct=None, mapid=None, cycle=None):
+    """按周期清理 known / eggs 这类「acct|map|id → {cycle, seen, ...}」的表。"""
+    if not isinstance(data, dict) or not cycle or len(str(cycle)) != 8:
+        return 0
+    a = _norm_token(acct)
+    m = _norm_token(mapid)
+    cur_day = '%s-%s-%s' % (str(cycle)[:4], str(cycle)[4:6], str(cycle)[6:])
+    drop = []
+    for k, v in list(data.items()):
+        if not isinstance(k, str):
+            continue
+        parts = k.split('|')
+        if len(parts) != 3:
+            continue
+        if a and parts[0] != a:
+            continue
+        if m and parts[1] != m:
+            continue
+        if not isinstance(v, dict):
+            drop.append(k)
+            continue
+        rec = str(v.get('cycle') or '').strip()
+        if rec:
+            if rec != str(cycle):
+                drop.append(k)
+            continue
+        seen = str(v.get('seen') or '').strip()[:10]
+        if seen and seen < cur_day:
+            drop.append(k)
+    for k in drop:
+        data.pop(k, None)
+    return len(drop)
+
+
+def prune_known_stale(data, acct=None, mapid=None, cycle=None):
+    """清掉「不可能属于当前周期」的奇波记录 → 返回删除条数。
+
+    两类：
+
+    * 记录带 ``cycle`` 且与当前周期不同 → 上一周期的目标，按契约作废；
+    * 记录**缺** ``cycle``（1.0.2 时代的旧库）且 ``seen`` 的日期早于当前周期
+      → 只能靠时间兜底：旧库没有周期字段，但两天前的记录绝不可能属于今天。
+
+    只处理指定账号/地图（都为 None 时处理全部）。没有 cycle（周期未知）直接返回 0，
+    宁可留着也不在无法判断时乱删。
+    """
+    return _prune_stale_records(data, acct, mapid, cycle)
+
+
+def prune_egg_stale(data, acct=None, mapid=None, cycle=None):
+    """蛋库的同一套跨周期清理。
+
+    契约 §10 写的是「跨过 04:00 刷新周期后整批作废」，但旧实现只把上一周期
+    的记录**隐藏**、不删除：它们既不走「dwell 达标且消失」那条（从没靠近过），
+    也不按时间过期（注释里写的是「蛋长期封存」），于是一直堆在 eggs.json 里。
+    地图的 `eggLib` 又不看周期，会把这些旧蛋画成红点。
+    """
+    return _prune_stale_records(data, acct, mapid, cycle)
+
+
+def backup_eggs_json(suffix='bak-stale'):
+    """把当前 eggs.json 复制一份（跨周期清理前留底）。失败返回 None。"""
+    path = eggs_path()
+    if not path or not os.path.exists(path):
+        return None
+    dst = path + '.' + suffix
+    try:
+        shutil.copy2(path, dst)
+        return dst
+    except Exception:
+        return None
 
 
 def known_cycle_bucket(record, cycle):
@@ -1383,7 +2175,7 @@ def maintain_known(known, acct, mapid, px, pz, now=None, dt=0.0, allow_dwell=Tru
 
 
 def prune_known_gone(known, acct, mapid, cur_ids, now_ts=None,
-                     grace_sec=GONE_GRACE_SEC, gone_since=None):
+                     grace_sec=GONE_GRACE_SEC, gone_since=None, allow_prune=True):
     """每帧调用：靠近过的目标从 targets 消失并持续一段时间 → 判定已清理，删条目。
 
     为什么必须有它：`snapshot_known` 只在**切图/切号**时跑（避免 tips 瞬态目标入库），
@@ -1403,6 +2195,12 @@ def prune_known_gone(known, acct, mapid, cur_ids, now_ts=None,
     """
     acct_s, map_s = _norm_token(acct), _norm_token(mapid)
     if not acct_s or not map_s or acct_s == '0' or map_s == '0':
+        return False
+    if not allow_prune:
+        # 快照不可信（心跳过期 / 会话不一致 / targets 读取失败或格式不完整）：
+        # 暂停计时并清空起点，避免异常恢复后「一恢复就立刻过期删除」。
+        if gone_since:
+            gone_since.clear()
         return False
     if now_ts is None:
         now_ts = time.time()
@@ -1529,19 +2327,118 @@ def snapshot_known(known, acct, mapid, targets, now=None):
     return changed
 
 
-def read_eggs_txt_ids():
+EGGS_SNAPSHOT_MAX_AGE = 10.0
+
+
+def read_eggs_live(now=None):
+    """实时 `eggs.txt` → ``(rows, usable, why)``；``rows`` 是 ``[(id, x, y, z)]``。
+
+    和 `chests.txt` 一样必须整份可信才算「当前观察」：文件可读、无坏行、
+    有 ``#snapshot=valid``、``#updated`` 未过期。**不**校验账号/地图——
+    调用方拿它做列表填充，上下文由调用方自己比对。
+
+    为什么单独一个函数：`eggs.txt` 是 ``id,x,y,z`` 四列，第三列是高度，
+    不能复用宝箱那个「前 3 列 = id,x,z」的解析器（会把 y 当 z）。
+    """
+    path = state_file('eggs.txt')
+    if not path:
+        return [], False, '没有可用的状态目录'
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            text = f.read()
+    except FileNotFoundError:
+        return [], False, '文件不存在'
+    except Exception as exc:
+        return [], False, '读取失败：%s' % exc
+
+    rows = []
+    seen = set()
+    meta = {}
+    bad = 0
+    body_started = False
+    for line in text.splitlines():
+        t = line.strip()
+        if not t:
+            continue
+        if t.startswith('#'):
+            if body_started:
+                bad += 1
+                continue
+            body = t[1:]
+            if '=' in body:
+                k, v = body.split('=', 1)
+                meta[k.strip()] = v.strip()
+            continue
+        body_started = True
+        parts = [p.strip() for p in t.split(',')]
+        if len(parts) < 3:
+            bad += 1
+            continue
+        try:
+            egg_id = int(float(parts[0]))
+            x = float(parts[1])
+        except Exception:
+            bad += 1
+            continue
+        y = 0.0
+        z = 0.0
+        try:
+            if len(parts) >= 4:
+                y = float(parts[2])
+                z = float(parts[3])
+            else:
+                z = float(parts[2])
+        except Exception:
+            bad += 1
+            continue
+        if egg_id in seen:
+            continue
+        seen.add(egg_id)
+        rows.append((egg_id, x, y, z))
+
+    if bad:
+        return rows, False, '%d 行无法解析' % bad
+    if str(meta.get('snapshot') or '') != 'valid':
+        return rows, False, '缺少 #snapshot=valid'
+    try:
+        updated = float(meta.get('updated'))
+    except Exception:
+        return rows, False, '缺少 #updated'
+    if now is None:
+        now = time.time()
+    if now - updated > EGGS_SNAPSHOT_MAX_AGE:
+        return rows, False, '#updated 已过期'
+    return rows, True, ''
+
+
+def read_eggs_txt_ids(now=None):
     """eggs.txt（当前帧 AOI 内的蛋）→ (ids, ok)。
 
-    ``ok=False`` 表示文件读不到 / 是空文件 / 连 ``#session`` ``#cycle`` 头行都没有
-    （写到一半的瞬态），调用方**不得**据此删除任何蛋。
+    ``ok=False`` 表示这份文件**不能当作「当前没有蛋」的证据**，调用方不得据此删除。
+    四种情况都算 False：
+
+    * 文件读不到 / 空文件；
+    * 连 ``#session`` ``#cycle`` 头行都没有（写到一半的瞬态）；
+    * 没有 ``#snapshot=valid``（复审第 3 轮 P1）；
+    * ``#updated`` 缺失或超过 ``EGGS_SNAPSHOT_MAX_AGE`` 秒（复审第 4 轮 P1-B）。
+
+    最后一条是这一轮加的：关掉蛋雷达后 Lua 不再重写 `eggs.txt`，
+    文件会带着旧的 ``#snapshot=valid`` 和新 heartbeat 配对，
+    GUI 就会把「昨天那一刻之后就没更新过的列表」当成「这些蛋现在都不在」。
+    正常情况雷达 0.25 秒一轮、正文变化即写，10 秒阈值足够宽松。
+
     正常「这张图没有蛋」仍然是 ok=True + 空集合（头行会写出来）。
     """
+    if now is None:
+        now = time.time()
     ids = set()
     try:
         text = read_text('eggs.txt')
         if not text or not text.strip():
             return ids, False
         has_meta = False
+        has_snap = False
+        updated = None
         for line in text.splitlines():
             s = line.strip()
             if not s:
@@ -1549,6 +2446,13 @@ def read_eggs_txt_ids():
             if s.startswith('#'):
                 if s.startswith('#session') or s.startswith('#cycle'):
                     has_meta = True
+                elif s.startswith('#snapshot='):
+                    has_snap = s.split('=', 1)[1].strip().lower() == 'valid'
+                elif s.startswith('#updated='):
+                    try:
+                        updated = float(s.split('=', 1)[1])
+                    except Exception:
+                        updated = None
                 continue
             parts = [p.strip() for p in s.split(',')]
             if len(parts) < 4:
@@ -1557,7 +2461,18 @@ def read_eggs_txt_ids():
                 ids.add(int(float(parts[0])))
             except Exception:
                 continue
-        return ids, has_meta
+        if updated is None:
+            # mod 偶尔拿不到游戏内墙钟，这时 #updated 会缺席。
+            # 退回「文件自身的修改时间」——它同样能回答「这份列表还在不在更新」。
+            try:
+                updated = os.path.getmtime(state_file('eggs.txt') or '')
+            except Exception:
+                updated = None
+        if updated is None:
+            return ids, False
+        if now - updated > EGGS_SNAPSHOT_MAX_AGE:
+            return ids, False
+        return ids, (has_meta and has_snap)
     except Exception:
         return ids, False
 
@@ -1565,8 +2480,12 @@ def read_eggs_txt_ids():
 def read_meta(name):
     """读状态文件头部的 ``#key=value`` → dict。
 
-    只认三种键：``session`` / ``cycle`` / ``updated``。其余忽略。
+    认的键：``session`` / ``cycle`` / ``updated`` / ``acct`` / ``map`` /
+    ``scan_id`` / ``snapshot``。其余忽略。
     文件不存在或旧版没有头行时返回空 dict，调用方按「未知」处理。
+
+    > 2.1 补上 ``acct`` / ``map``：读方要用它们核对「这份文件是不是当前账号/地图的」，
+    > 只认 session/cycle 会让所有跨上下文校验永远不匹配（表现为「宝箱全变待确认」）。
     """
     meta = {}
     try:
@@ -1581,7 +2500,8 @@ def read_meta(name):
                 continue
             k, v = body.split('=', 1)
             k = k.strip()
-            if k in ('session', 'cycle', 'updated'):
+            if k in ('session', 'cycle', 'updated', 'acct', 'map',
+                     'scan_id', 'snapshot'):
                 meta[k] = v.strip()
     except Exception:
         pass
@@ -1638,8 +2558,8 @@ def heartbeat_fresh(hb, max_age=HEARTBEAT_MAX_AGE, now=None):
     return (now - ts) <= max_age
 
 
-def scan_done_verdict(done, progress_id=None, result_id=None):
-    """扫描完成标记能不能作为「完整结果」提交（/ 契约 1.3）。
+def scan_done_verdict(done, progress_id=None, result_id=None, current_cycle=None):
+    """扫描完成标记能不能作为「完整结果」提交（/ 契约 1.8）。
 
     返回 ``(ok, reasons)``；ok=False 时 reasons 是能直接给用户看的中文原因。
 
@@ -1647,6 +2567,8 @@ def scan_done_verdict(done, progress_id=None, result_id=None):
       1. ok=1（流程跑完）
       2. complete=1 / truncated=0 / aoi_applied=1（真的扫全了、没截断、AOI 真生效）
       3. progress / done / scan-eggs 三处 scan_id **都存在且一致**
+      4. cycle_ok=1 且 done 里的 cycle 是确定值（复审 P2-2 / 契约 1.8）；
+         给了 ``current_cycle`` 时还要求与它一致
 
     ``restore_ok`` 不阻断提交，但界面必须单独告警（数据可用 ≠ 参数已还原）。
     """
@@ -1684,6 +2606,22 @@ def scan_done_verdict(done, progress_id=None, result_id=None):
     if len(set(ids.values())) != 1:
         reasons.append('scan_id 不一致：progress=%s / done=%s / 结果=%s'
                        % (ids['progress'], ids['done'], ids['result']))
+        return False, reasons
+
+    # 周期一致性（复审 P2-2）。「扫描开始时周期未知」不允许用「完成时的周期」顶替：
+    # 那等于事后替数据挑一个日期，跨 04:00 时会把两天的目标混进同一天。
+    done_cycle = str(done.get('cycle') or '').strip()
+    cycle_ok = str(done.get('cycle_ok') or '').strip().lower()
+    if cycle_ok == '':
+        reasons.append('cycle_ok 缺失（mod 版本过旧，请同步更新）')
+    elif cycle_ok in ('0', 'false'):
+        reasons.append('cycle_ok=0（扫描开始时周期未知，或期间跨过了 04:00 世界刷新）')
+    elif not done_cycle or done_cycle == '?':
+        reasons.append('cycle 缺失或未知（无法证明这批数据属于同一天）')
+    elif current_cycle and done_cycle != str(current_cycle).strip():
+        reasons.append('扫描周期 %s 与当前周期 %s 不一致'
+                       % (done_cycle, str(current_cycle).strip()))
+    if reasons:
         return False, reasons
     return True, []
 
@@ -1810,12 +2748,17 @@ def runtime_health():
 _RUNTIME_CACHE = {'key': None, 'at': 0.0, 'value': ('unknown', '')}
 
 
-def update_eggs_min_d(eggs, acct, mapid, px, pz, dt=0.0, allow_dwell=True):
-    """刷新当前 acct|map 蛋条的 minD（历史最近距离）与 dwell（连续停留秒数）。
+def update_eggs_min_d(eggs, acct, mapid, px, pz, dt=0.0, allow_dwell=True,
+                      cur_ids=None):
+    """刷新当前 acct|map 蛋条的 minD（历史最近距离）、dwell（连续停留秒数）与 miss。
 
     radar.ps1 下线后 minD 没人维护，一直是建库时写的 99999，蛋永远删不掉。
     dwell 与奇波同一套判据：主控角色进入 CAPTURE_RADIUS 内开始累计，
     离开立刻清零；只有 dwell >= CAPTURE_DWELL_SEC 才允许按「已拾取」删除。
+
+    ``cur_ids``（当前 eggs.txt 里的蛋 id 集合）：给了就顺带维护 ``miss`` ——
+    本轮**没**在快照里出现就 +1，出现就清零。删除要求 miss 也够，这样
+    「单轮漏采集」（规则 bug、短暂枚举异常）不会立刻把一个还在的蛋判成已拾取。
     返回是否发生改动。
     """
     acct_s, map_s = _norm_token(acct), _norm_token(mapid)
@@ -1859,20 +2802,45 @@ def update_eggs_min_d(eggs, acct, mapid, px, pz, dt=0.0, allow_dwell=True):
         elif dwell > 0.0:
             e['dwell'] = 0.0
             changed = True
+        # 连续缺席计数：本轮快照里没有它就 +1，有就清零。
+        # 删除时要求这个计数也够（见 prune_eggs），避免「单轮漏采集」被当成已拾取。
+        if cur_ids is not None:
+            try:
+                kid = int(key[len(prefix):])
+            except Exception:
+                kid = None
+            if kid is not None:
+                try:
+                    miss = int(e.get('miss') or 0)
+                except Exception:
+                    miss = 0
+                new_miss = 0 if kid in cur_ids else miss + 1
+                if new_miss != miss:
+                    e['miss'] = new_miss
+                    changed = True
     return changed
 
 
-def prune_eggs(eggs, acct, mapid, cur_ids, allow=True):
-    """删除「已在判定半径内连续停留够久 且当前不在 eggs.txt」的蛋（确认已拾取）。
+EGG_MISS_ROUNDS = 3       # 连续多少轮没在快照里出现才允许判「已拾取」
+
+
+def prune_eggs(eggs, acct, mapid, cur_ids, allow=True, min_miss=None):
+    """删除「已在判定半径内连续停留够久 且连续多轮不在 eggs.txt」的蛋（确认已拾取）。
 
     ``allow`` 是调用方算出来的证据门槛（见 :func:`prune_evidence`）：
     只有心跳新鲜、state=world、会话/周期/账号/地图全部一致、且 eggs.txt 读取成功时
     才允许传 True。传 False 时只刷新 minD/dwell，不删任何条目。
 
+    ``min_miss``：要求「连续多少轮缺席」才删（默认 :data:`EGG_MISS_ROUNDS`）。
+    2026-12-09 的真实事故：蛋被 spawner 规则误过滤，快照里连续几轮没有它，
+    而玩家正站在 0.65 米内、dwell 早就达标 → 一条还在的蛋被当成「已拾取」删掉。
+    加了这道门槛后，单轮/少轮漏采集不会立刻删，只有持续缺席才认。
+
     不按时间过期（蛋长期封存）；只处理当前 acct|map。返回是否发生改动。
     """
     if not allow:
         return False
+    need = EGG_MISS_ROUNDS if min_miss is None else int(min_miss)
     acct_s, map_s = _norm_token(acct), _norm_token(mapid)
     if not acct_s or not map_s or acct_s == '0' or map_s == '0':
         return False
@@ -1889,7 +2857,11 @@ def prune_eggs(eggs, acct, mapid, cur_ids, allow=True):
             dwell = float(eggs[key].get('dwell', 0.0))
         except Exception:
             dwell = 0.0
-        if dwell >= CAPTURE_DWELL_SEC:
+        try:
+            miss = int(eggs[key].get('miss') or 0)
+        except Exception:
+            miss = 0
+        if dwell >= CAPTURE_DWELL_SEC and miss >= need:
             del eggs[key]
             changed = True
     return changed
@@ -2871,7 +3843,10 @@ class App:
             allow_prune, _why = prune_evidence(player_meta, eggs_meta, hb,
                                                acct, mapid, now=now)
             cur, read_ok = read_eggs_txt_ids()
-            if allow_prune and read_ok and prune_eggs(data, acct, mapid, cur):
+            snap_state, _snap_reason, _snap_age = read_snapshot(now=now)
+            if allow_prune and (not read_ok or snap_state != 'valid'):
+                allow_prune = False
+            if allow_prune and prune_eggs(data, acct, mapid, cur):
                 changed = True
             if changed:
                 self.egg_dirty = True

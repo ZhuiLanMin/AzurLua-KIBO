@@ -14,12 +14,12 @@
 
 | 组件 | 目录 | 作用 |
 | --- | --- | --- |
-| **mod** | `kibo.hudrange-0.5.29/` | 通过 AzurLua 加载器注入游戏的 Lua 脚本：采集奇波提示与蛋、写状态文件、临时放大 AOI 做全图建库 |
+| **mod** | `kibo.hudrange-0.5.29/` | 通过 AzurLua 加载器注入游戏的 Lua 脚本：采集奇波提示、蛋与紫色宝箱，写状态文件，临时放大 AOI 做全图建库 |
 | **GUI** | `kibo-tool/` | `kibo_ui.py`（入口）+ `kibo_tool.py`（业务层）：待清理列表、距离/方位、扫描建库、记忆库维护 |
 | **Server** | `tools/map_server.py` + `tools/webcore.py` | 只读本机 HTTP 服务（`127.0.0.1:8770`），给地图页提供数据 |
 | **Map** | `docs/map.html` + `docs/mapdata/maps.json` | 浏览器里的全图视图：把世界坐标投影到游戏底图上 |
 | **Checker** | `tools/check_state.py` | 状态文件契约校验器（CI 与打包前都跑） |
-| **Tests** | `tools/selftest.py` | 52 项离线自测：扫描判定、心跳/会话、周期边界、删除门槛、路径解析、错误码 |
+| **Tests** | `tools/selftest.py` | 91 项离线自测：扫描判定、心跳/会话、周期边界、删除门槛、宝箱 fail-closed、实时蛋列表、路径解析、错误码 |
 
 数据流（全部在本机文件系统）：
 
@@ -34,13 +34,16 @@
                                                   map.html
 ```
 
-状态文件格式见 [`docs/CONTRACT.md`](docs/CONTRACT.md)（契约 1.5），用户向说明见 [`使用说明.md`](使用说明.md)。
+状态文件格式见 [`docs/CONTRACT.md`](docs/CONTRACT.md)（契约 2.6），用户向说明见 [`使用说明.md`](使用说明.md)。
 
 ---
 
 ## 功能
 
-- 奇波 / 蛋的实时列表：距离、方位、来源（实时 or 本周期记忆）
+- 奇波 / 蛋的实时列表：距离、方位、来源（实时 or 本周期记忆 / 扫描建库）
+- **紫色宝箱追踪**：列表 + 地图点位 + 雷达行；开启后从清单和地图撤点。
+  宝箱按玩家个人**浮动刷新**（不绑每日 04:00），只有后续扫描/实时再次发现才回到清单；
+  扫描建库顺带累积全图点位，跨重启保留
 - 「扫描建库」：临时放大 AOI，全图枚举蛋并写入当前周期库
 - 每日 04:00（UTC+8）世界刷新后，旧周期数据自动作废，不伪装成今天的目标
 - 清理判定：进入判定半径并停留后，从提示表消失 → 从清单移除；**快照不可信时只显示不删**
@@ -79,6 +82,10 @@ GUI 会自动找 AzurLua 的 `state` 目录；找不到时顶部会出现 `[E-10
 
 **用构建好的包**：双击 `启动地图.cmd`（它与 `kibo-server.exe` 同级），浏览器打开
 `http://127.0.0.1:8770/map.html`。
+
+> ⚠️ 仓库里**没有**那个成品 `启动地图.cmd` —— 它只随 **Release 的运行包**发布。
+> 从仓库克隆的话，双击仓库根目录的 `启动地图.cmd`（源码版，需要本机 Python），
+> 或者直接用下面的命令。
 
 **只跑源码**：
 
@@ -130,7 +137,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-server.ps1 -Version 1.0.2
 ## 测试
 
 ```powershell
-python tools/selftest.py                                     # 52 项离线自测，不需要游戏
+python tools/selftest.py                                     # 91 项离线自测，不需要游戏
 python tools/check_state.py --state fixtures/state --quiet    # 契约校验（0 错 0 警）
 python -m py_compile kibo-tool/kibo_ui.py kibo-tool/kibo_tool.py tools/webcore.py tools/map_server.py
 ```
@@ -154,6 +161,9 @@ fixtures/               脱敏状态样本（正式 + legacy）
 ---
 
 ## 边界与隐私
+
+- 宝箱「已知点位」和「当前可开」是两回事：历史点位只留在 `chest-index.json`，
+  本次没看到就不进列表 / 不画地图，避免让你白跑。
 
 - **不含游戏资源**：底图、模型、音频等一律不进仓库；`maps.json` 只记录投影参数与相对路径。
 - **素材来源写明**：地图底图与投影参数借用自 ok-ap（AGPL-3.0，作者已同意），代码未复制，

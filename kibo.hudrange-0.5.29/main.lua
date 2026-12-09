@@ -47,14 +47,14 @@
 --         写入后读回验证；还原同样读回验证，失败保留 touched 由 on_tick 每秒限频重试；
 --         on_stop 逐项独立 pcall，任何一项失败都不影响后面的参数还原。
 -- 版本号约定：临时/修复版本一律 1.0.1；只有再次确认满足上线条件、正式封包时才升号。
--- 1.0.2 是**第二次**正式封包：第一次 1.0.2 被第三方审查判定不满足上线要求而作废，
+-- 1.0.2 是**第二次**正式封包：第一次 1.0.2 被外部评估判定不满足上线要求而作废，
 -- 修复扫描完整性、周期边界、心跳判活、参数事务化等问题后，经实机确认再封。
 -- 所有改动都记录原值，模组停用 / 卸载 / 游戏退出时自动还原。
 -- 1.0.2（重新构建）：本轮修复在 1.0.2 基础上做（GUI / 服务端：任意安装路径探测、
 --         错误码落地、记忆库误报、乱码），Lua 逻辑未改，具体构建用 RELEASE-MANIFEST 的 buildId 区分。
 
 local mod={manages_status=true}
-local VER='1.0.3'
+local VER='1.0.4'
 
 local worldType
 local applied=false
@@ -127,6 +127,10 @@ local param_applied={}
 -- 旧实现只把 param_applied[label] 置 nil 就返回 false，重试时没有比较基准，
 -- 第二次会直接把 orig 写回去 —— 正好覆盖其他 mod 的修改。
 local param_conflict={}
+-- 「曾经尝试写、但没能通过读回验证」的目标值。只在恢复阶段当冲突基准用：
+-- 没有它时，写入半成功 + 读回恰好失败的分支会让 restore 直接把 orig 写回去，
+-- 可能覆盖第三方 mod 在这期间的修改（第三方评估 P2-2）。
+local param_attempted={}
 
 -- 写参数并读回验证。orig=nil 表示还没保存原值，现场读一次。
 -- 返回：原值快照（读不到为 nil）、写入是否验证通过、读回值
@@ -141,38 +145,68 @@ local function param_apply(ctx,label,read_fn,write_fn,target,orig)
   end
   local okw,werr=pcall(write_fn,target)
   if not okw then
+    param_attempted[label]=target
     param_warn(ctx,label,string.format('%s: 写入 %.3f 抛异常（%s），保留原值 %.3f 待还原',
       label,target,tostring(werr),orig))
     return orig,false,nil
   end
   local back,berr=param_read(read_fn)
   if back==nil or not param_close(back,target) then
+    param_attempted[label]=target
     param_warn(ctx,label,string.format('%s: 写入后读回 %s != 目标 %.3f（%s），保留原值 %.3f 待还原',
       label,back and string.format('%.3f',back) or '?',target,berr or '值不一致',orig))
     return orig,false,back
   end
   param_warn_last[label]=nil
+  param_attempted[label]=nil
   param_applied[label]=back     -- 记住我们写进去的值
   return orig,true,back
 end
 
 -- 恢复并读回验证。orig=nil 时绝不写猜测值（返回 false，由调用方决定是否提示）。
--- 返回值三种：
+-- 返回值四种：
 --   true       已还原并通过读回验证
 --   false      可重试的失败（写入异常 / 读回不一致）
 --   'conflict' 终态：当前值已不是我们写入的（其他 mod 改过），禁止任何后续写回
+--   'unknown'  当前值读不到：不知道是否被第三方改过，所以本轮一律不写，留给重试
+-- 第四种是复审 P1-1：旧实现在 cur==nil 时既不判冲突也不返回，会直接写回原值 ——
+-- 「读取失败」被当成了「值没被改」，正好是安全承诺的反面。
 local function param_restore(ctx,label,read_fn,write_fn,orig,applied)
   if orig==nil then return false end
   if param_conflict[label] then return 'conflict' end
   if applied==nil then applied=param_applied[label] end
   if applied~=nil then
-    local cur=param_read(read_fn)
-    if cur~=nil and not param_close(cur,applied) then
+    local cur,cerr=param_read(read_fn)
+    if cur==nil then
+      param_warn(ctx,label,string.format(
+        '%s: 当前值未知（%s），无法确认是否被其他 mod 改动，本轮不写回',label,tostring(cerr)))
+      return 'unknown'
+    end
+    if not param_close(cur,applied) then
       param_conflict[label]={cur=cur,applied=applied,at=clock}
       param_warn(ctx,label,string.format(
         '%s: 当前值 %.3f 已不是我们写入的 %.3f（可能被其他 mod 改动），记为终态冲突、不再重试',
         label,cur,applied))
       return 'conflict'
+    end
+  else
+    -- 没验证通过的应用：只有「当前值仍是我们尝试写入的目标」或「仍是原值」才允许恢复。
+    -- 其余情况说明第三方改过，进入终态冲突、不覆盖。
+    local attempted=param_attempted[label]
+    if attempted~=nil then
+      local cur,cerr=param_read(read_fn)
+      if cur==nil then
+        param_warn(ctx,label,string.format(
+          '%s: 当前值未知（%s），无法确认是否被其他 mod 改动，本轮不写回',label,tostring(cerr)))
+        return 'unknown'
+      end
+      if not param_close(cur,attempted) and not param_close(cur,orig) then
+        param_conflict[label]={cur=cur,attempted=attempted,at=clock}
+        param_warn(ctx,label,string.format(
+          '%s: 当前值 %.3f 既不是原值 %.3f 也不是我们尝试写入的 %.3f，记为终态冲突、不覆盖',
+          label,cur,orig,attempted))
+        return 'conflict'
+      end
     end
   end
   local okw,werr=pcall(write_fn,orig)
@@ -180,6 +214,7 @@ local function param_restore(ctx,label,read_fn,write_fn,orig,applied)
   if okw and back~=nil and param_close(back,orig) then
     param_warn_last[label]=nil
     param_applied[label]=nil
+    param_attempted[label]=nil
     return true
   end
   param_warn(ctx,label,string.format('%s: 还原失败（写入%s，读回%s，目标 %.3f）',
@@ -579,13 +614,15 @@ local function today_str(g)
   if okw and type(u)=='number' and u>0 then
     return ymd_from_unix(math.floor(u/1000)+8*3600-4*3600)
   end
-  local ok,v=pcall(function() return os.date('%Y%m%d') end)
-  if ok and type(v)=='string' and #v==8 then return v end
-  return string.format('c%08d',math.floor(clock/86400))
+  -- 降级不再用「运行环境本地自然日」冒充 UTC+8 04:00 周期：
+  -- 本地时区可能是 UTC+8 以外的设置，也可能被用户改过。
+  -- 拿不到游戏 UtcNow 就返回 nil，由上层按「周期未知」处理（宁可不知道，不要猜错）。
+  return nil
 end
 
 local function cycle_tick(ctx,g)
   local d=today_str(g)
+  if d==nil then return end     -- 时间来源不可信：保持现状，周期先按未知处理
   if CYCLE_DAY==nil then
     CYCLE_DAY=d; CYCLE_ID=d; CYCLE_PENDING=nil; CYCLE_PENDING_HITS=0
     ctx.log('session='..tostring(SESSION_ID)..' cycle='..CYCLE_ID)
@@ -644,10 +681,17 @@ end
 
 -- 给动态文件加机读头行。body 不含头部，去重时用 body 比较：
 -- 否则每帧都带新的 #updated，会导致「内容一直变、每帧写盘」。
-local function with_meta(body,g)
+local function with_meta(body,g,extra)
   local rows={}
   if SESSION_ID then rows[#rows+1]='#session='..SESSION_ID end
   if CYCLE_ID then rows[#rows+1]='#cycle='..CYCLE_ID end
+  -- 2.0：账号 / 地图 也进头行。宝箱的「已开启」是按 acct|map|cycle 归档的，
+  -- 读方必须能核对这几行，否则切号或切图后会串用别的上下文。
+  if acct then rows[#rows+1]='#acct='..tostring(acct) end
+  if mapid then rows[#rows+1]='#map='..tostring(mapid) end
+  if extra then
+    for _,line in ipairs(extra) do rows[#rows+1]=line end
+  end
   local oku,u=pcall(wall_now,g)
   if oku and type(u)=='number' then
     rows[#rows+1]=string.format('#updated=%.3f',u/1000)
@@ -897,11 +941,22 @@ local scan_unit_trunc_warned=false
 local SCAN_ONCE_SCALE=20.0
 local SCAN_ONCE_SCANNING=2
 local SCAN_ONCE_SETTLE=20
+-- 周期一致性（复审 P2-2）。ok=false 表示扫描开始或期间无法证明数据属于单一周期，
+-- 此时结果照样写文件（可用来诊断），但 scan-done 写 cycle_ok=0，GUI 一律不提交。
+-- 一个表装三样东西（主 chunk 的 local 有 200 硬上限，202 时游戏直接加载失败）：
+--   valid/reason/told  单位表快照有效性（复审第 3 轮 P1）
+--   wr_*               snapshot.txt 的写盘去重
+--   cyc_ok/cyc_changed 扫描周期一致性（复审 P2-2）
+local snap={valid=true,partial=false,reason=nil,told=nil,wr_body='',wr_meta='',wr_at=0,
+            cyc_ok=true,cyc_changed=false}
 local SCAN_ONCE_EGG_MAXM=20000
 local scan_once_phase='idle'
 local scan_once_start=0
 -- 本次扫描的唯一 id；GUI 用 scan-progress 记住它，再和 scan-done 严格比对
 local scan_once_id=nil
+-- 开始扫描那一刻的世界周期。跨 04:00 的扫描必须拿它和提交时的权威周期比对，
+-- 否则「刷新前采样 + 刷新后完成」会被整表写进新周期（第三方评估 P2-1）。
+local scan_once_cycle=nil
 local scan_once_aoi_orig=nil
 local scan_once_aoi_touched=false
 local scan_once_restore_retry_at=-1
@@ -917,6 +972,56 @@ local scan_miss={}
 local scan_last_cands=0
 local scan_last_shells=0
 local scan_once_egg_total=0
+-- 宝箱（ObjectType==33）：与蛋共用同一套扫描流程，单独落 scan-chests.txt。
+-- 只记录「此刻存在哪些、在哪」，不记录刷新时间——刷新由服务端驱动，
+-- 本地存下来的时间戳没有参考价值。用途是让用户拿着坐标直接跑过去确认。
+-- 宝箱扫描状态：合并成一个 table，主 chunk 的 local 有 200 个硬上限。
+-- mem 是「按 acct|map 累积的点位并集」：AOI 20 倍的实际覆盖半径随玩家位置浮动，
+-- 单次扫描可能漏掉最远的那几个（实测同一张图两次扫描 17 / 15 个），
+-- 而宝箱点位是固定的、只刷新不搬家，所以多次扫描取并集才是真正的「全图」。
+local chestScan={list={},hits={},miss={},frame=nil,text='',mem={}}
+-- 宝箱判据（契约 §7.1）。实测证据（2026-12-08 probe172，全表 4915 单位）：
+--   ObjectType==33 共 15 个，blueprintId 全部 300205，SpawnerId 是 14 个 50062 + 1 个 50060。
+-- 结论：blueprintId 才是「同一类紫色宝箱」的稳定判据；SpawnerId 只是刷新点分组，
+-- 出现两种取值天然可能，不能拿来排除（旧契约写死 50062，那个 50060 的点会被误排除）。
+-- 配套 range=3 交互点只在近距离 AOI 才加载，全图扫描时读不到，所以只作观测、不作排除。
+-- 判据常量直接内联：主 chunk 的 local 不够用了（见文件里关于 200 上限的说明）。
+-- CHEST_OBJ = 33，CHEST_BLUEPRINT = 300205
+-- 本次扫描的判据诊断计数（scan_once_arm 重置）
+local chest_diag={bp_ok=0,bp_skip=0,bp_unknown=0,skip={}}
+
+-- 读 m_CreateDataCache.blueprintId；读不到返回 nil（字段缺失/反射失败/被裁剪）。
+local function chest_blueprint(g,u)
+  local okc,cdc=pcall(g.get,u,'m_CreateDataCache')
+  if not okc or cdc==nil then return nil end
+  local okb,bp=pcall(g.get,cdc,'blueprintId')
+  if not okb then return nil end
+  return tonumber(bp)
+end
+
+-- 紫色宝箱的唯一判定入口：扫描建库与实时雷达都走这里，避免两条路径判据不一致。
+-- diag=true 时累计诊断计数（建库用；雷达 0.25s 一轮不记，省开销）。
+local function chest_match(g,u,obj,diag)
+  if obj~=33 then return false end
+  local bp=chest_blueprint(g,u)
+  if bp==nil then
+    -- 字段读不到时降级放行：宁可多收一个点位，也不能把真箱子漏出全图清单。
+    if diag then chest_diag.bp_unknown=chest_diag.bp_unknown+1 end
+    return true
+  end
+  if bp~=300205 then
+    if diag then
+      chest_diag.bp_skip=chest_diag.bp_skip+1
+      if #chest_diag.skip<10 then
+        local x,_,z=vec3(g,g.get(u,'<BornPos>k__BackingField'))
+        chest_diag.skip[#chest_diag.skip+1]=string.format('%.1f,%.1f(bp=%d)',x or 0,z or 0,bp)
+      end
+    end
+    return false
+  end
+  if diag then chest_diag.bp_ok=chest_diag.bp_ok+1 end
+  return true
+end
 local scan_once_units=0
 local scan_once_ok=true
 local scan_once_mem_cleared=false
@@ -992,6 +1097,7 @@ local function scan_collect(g,ctx)
   local n,added=0,0
   local cands={}      -- 本次采样看到的 obj31（含存活判定与诊断字段）
   local shells={}     -- 本次采样看到的 obj3（蛋的可交互外壳）
+  local chests={}     -- 本次采样看到的 obj33（宝箱）
   local diag={}
   local truncated=false
   while n<UNIT_MAX do
@@ -1003,7 +1109,14 @@ local function scan_collect(g,ctx)
     end
     if not mv then break end
     n=n+1
-    local u=select(2,pcall(g.invoke,it,'get_Current',{}))
+    local okc,u=pcall(g.invoke,it,'get_Current',{})
+    if not okc then
+      -- 反射失败时错误对象会被当成单位对象传下去，该单位被静默跳过，
+      -- 循环结束仍写 complete=1 —— 就是"少采集了却报完整"。
+      scan_collect_status={ok=false,complete=false,truncated=truncated,
+        error='get_Current 抛异常，枚举在当前项中断'}
+      return n,added
+    end
     local okt,obj=pcall(g.get,u,'ObjectType')
     if okt and obj==3 then
       -- 蛋的「可交互外壳」（WorldItem）。真蛋 0~0.7m 内必定有一个（KB 05 §3.1），
@@ -1012,6 +1125,19 @@ local function scan_collect(g,ctx)
       if sx and sz then
         shells[#shells+1]={x=sx,z=sz,
           spawner=tonumber(select(2,pcall(g.get,u,'<SpawnerId>k__BackingField')))}
+      end
+    elseif okt and obj==33 then
+      -- 宝箱：和蛋同一张全量单位表，只是 ObjectType 不同。
+      -- 判据统一走 chest_match（obj33 + blueprintId 300205），见文件上部说明。
+      -- 每个宝箱实测都配一个 range=3 的 DefaultWorldInteractAction，交互点与实体坐标重合，
+      -- 但交互点是近距离 AOI 才加载的，全图扫描时读不到，所以不作排除依据。
+      if chest_match(g,u,obj,true) then
+        local cid=tonumber(select(2,pcall(g.get,u,'<WorldMapId>k__BackingField')))
+        local cx,cy,cz=vec3(g,g.get(u,'<BornPos>k__BackingField'))
+        if cid and cx and cz then
+          chests[#chests+1]={id=cid,x=cx,y=cy or 0,z=cz,
+            spawner=tonumber(select(2,pcall(g.get,u,'<SpawnerId>k__BackingField')))}
+        end
       end
     elseif okt and obj==31 then
       local id=tonumber(select(2,pcall(g.get,u,'<WorldMapId>k__BackingField')))
@@ -1048,7 +1174,15 @@ local function scan_collect(g,ctx)
   -- 撞到 UNIT_MAX 后再探一条，确认是不是真被截断（旧版直接停，不报）
   if n>=UNIT_MAX then
     local okm,mv=pcall(g.invoke,it,'MoveNext',{})
-    if okm and mv then truncated=true end
+    if okm and mv then
+      truncated=true
+    elseif not okm then
+      -- 探测本身抛异常 → 既不能证明「刚好 20000 条」，也不能证明「还有第 20001 条」。
+      -- 复审 P2-1：旧实现让这种未知继续以 ok=1, complete=1 上报，等于把未知当完整。
+      scan_collect_status={ok=false,complete=false,truncated=true,
+        error=string.format('枚举到 %d 条上限后探测下一条抛异常，无法确认是否还有单位',UNIT_MAX)}
+      return n,added
+    end
   end
   -- 配对：每个 obj31 找最近的 obj3 外壳。没有外壳 = 空刷新点（鸟窝没刷出蛋），
   -- 光凭它写进结果就会变成"走过去什么都没有"的幽灵蛋。
@@ -1076,7 +1210,13 @@ local function scan_collect(g,ctx)
       keep=false
       cd_skip=cd_skip+1
     end
-    -- 空鸟窝判据 2：生成器是"巢"（550001/552013），不是蛋的生成器
+    -- 空鸟窝判据 2：生成器是「巢」（550001/552013）→ **扫描建库**一律排除。
+    -- 这里刻意用单条件（实时雷达那边是「巢 spawner + 无外壳」双条件），因为：
+    --   · 2026-12-09 实测：一次扫描给出 4 个蛋，其中 spawner=550001 的两个
+    --     （2100014 / 2100030，788m / 908m）走过去什么都没有，是空窝；
+    --   · 但真蛋也可能用它（300031，曾经被这条规则误杀）——那种蛋玩家走近时
+    --     实时雷达会自己看到，不依赖扫描收录。
+    -- 于是两条路径分工：扫描宁可漏（不收录巢 spawner 的蛋），实时宁可多（有外壳就显示）。
     if keep and c.spawner_num and EGG_SPAWNER_DENY[c.spawner_num] then
       keep=false
       sp_skip=sp_skip+1
@@ -1149,6 +1289,32 @@ local function scan_collect(g,ctx)
   -- 中途某一帧 obj3 暂时没加载不应该把整轮侦察判死。
   scan_last_cands=#cands
   scan_last_shells=#shells
+  -- 宝箱：第一帧看到就算（它是常驻实体，不像蛋有外壳/空巢问题）；
+  -- 连续 SCAN_MISS_HITS 次采样都不在 → 说明扫描期间被开启/被回收，撤掉。
+  local cframe={}
+  -- 同坐标覆盖成「最新一次扫到的 id」：重登后 id 会变，但点位不变
+  for _,c in ipairs(chests) do
+    cframe[string.format('%.1f,%.1f',c.x,c.z)]=c
+  end
+  for id in pairs(chestScan.hits) do
+    if not cframe[id] then chestScan.hits[id]=nil end
+  end
+  for id in pairs(chestScan.list) do
+    if cframe[id] then
+      chestScan.miss[id]=nil
+    else
+      chestScan.miss[id]=(chestScan.miss[id] or 0)+1
+      if chestScan.miss[id]>=SCAN_MISS_HITS then
+        chestScan.list[id]=nil
+        chestScan.miss[id]=nil
+      end
+    end
+  end
+  for id,c in pairs(cframe) do
+    chestScan.hits[id]=(chestScan.hits[id] or 0)+1
+    chestScan.list[id]=c
+  end
+  chestScan.frame=cframe
   scan_collect_status={ok=true,complete=not truncated,truncated=truncated,error=nil}
   return n,added
 end
@@ -1167,6 +1333,29 @@ local function scan_eggs_text()
   return table.concat(rows,'\n'),#list
 end
 
+-- 宝箱清单：id,x,z,spawner。故意不含刷新时间——刷新由服务端驱动，
+-- 本地存下来的时间戳没有参考价值，只需要知道「它会刷新」这个事实。
+local function scan_chests_text()
+  -- 优先用「本次扫描已并入累积表」的并集；进度阶段还没并表时退回当次结果。
+  local k=tostring(acct or '?')..'|'..tostring(mapid or '?')
+  local src=chestScan.mem[k] or chestScan.list
+  local list={}
+  for _,c in pairs(src) do list[#list+1]=c end
+  table.sort(list,function(a,b) return a.id<b.id end)
+  local rows={}
+  -- 2.0：扫描清单必须带周期身份。GUI 只接受「本周期」的清单，
+  -- 上一周期的结果留着做诊断，但不作为本周期点位来源。
+  if SESSION_ID then rows[#rows+1]='#session='..SESSION_ID end
+  if scan_once_cycle then rows[#rows+1]='#cycle='..tostring(scan_once_cycle) end
+  if acct then rows[#rows+1]='#acct='..tostring(acct) end
+  if mapid then rows[#rows+1]='#map='..tostring(mapid) end
+  if scan_once_id then rows[#rows+1]='#scan_id='..scan_once_id end
+  for _,c in ipairs(list) do
+    rows[#rows+1]=string.format('%d,%.1f,%.1f,%s',c.id,c.x,c.z,tostring(c.spawner or 0))
+  end
+  return table.concat(rows,'\n'),#list
+end
+
 local function scan_progress(ctx,g,phase)
   local el=clock-scan_once_start
   if el<0 then el=0 end
@@ -1179,8 +1368,9 @@ local function scan_progress(ctx,g,phase)
     if okc and type(c)=='number' then aoi=c end
   end
   local txt=string.format(
-    'phase=%s\nelapsed=%.1f\neggs=%d\nunits=%d\nscan_id=%s\naoi=%s\naoi_orig=%s\nacct=%s\nmap=%s\nscan_once=1\nupdated_at=%s\n',
+    'phase=%s\nelapsed=%.1f\neggs=%d\nunits=%d\nscan_id=%s\ncycle=%s\naoi=%s\naoi_orig=%s\nacct=%s\nmap=%s\nscan_once=1\nupdated_at=%s\n',
     phase,el,scan_once_egg_total,scan_once_units,scan_once_id or '?',
+    scan_once_cycle and tostring(scan_once_cycle) or '?',
     aoi and string.format('%.2f',aoi) or '?',
     scan_once_aoi_orig and string.format('%.2f',scan_once_aoi_orig) or '?',
     acct and tostring(acct) or '?',mapid and tostring(mapid) or '?',
@@ -1190,6 +1380,11 @@ local function scan_progress(ctx,g,phase)
   if etxt~=last_scan_eggs then
     last_scan_eggs=etxt
     ctx.write_state('scan-eggs.txt',etxt)
+  end
+  local ctxt=scan_chests_text()
+  if ctxt~=chestScan.text then
+    chestScan.text=ctxt
+    ctx.write_state('scan-chests.txt',ctxt)
   end
   return n
 end
@@ -1233,8 +1428,9 @@ local function scan_done_fail(ctx,g,reason)
   if oku and type(u)=='number' then unix=math.floor(u/1000) end
   local function b(v) return v and '1' or '0' end
   ctx.write_state('scan-done.txt',string.format(
-    'finished_at=%s\neggs=0\nelapsed=0.0\nok=0\nscan_id=%s\ncomplete=0\ntruncated=%s\naoi_applied=%s\nrestore_ok=%s\nerror=%s\n',
+    'finished_at=%s\neggs=0\nelapsed=0.0\nok=0\nscan_id=%s\ncycle=%s\ncomplete=0\ntruncated=%s\naoi_applied=%s\nrestore_ok=%s\nerror=%s\n',
     unix and tostring(unix) or '?',scan_once_id or '?',
+    scan_once_cycle and tostring(scan_once_cycle) or '?',
     b(scan_once_truncated),b(scan_once_aoi_applied),b(scan_once_restore_ok),
     tostring(reason or 'unknown'):gsub('[\r\n]',' ')))
   if reason then ctx.log('scan_once: '..reason) end
@@ -1243,9 +1439,21 @@ end
 local function scan_once_arm(g,ctx)
   scan_once_start=clock
   scan_once_id=new_scan_id(g)
+  scan_once_cycle=CYCLE_ID
+  -- 开始时周期未知 → 这批数据无法归属到某一天，直接标记不可提交（复审 P2-2）。
+  snap.cyc_ok=(CYCLE_ID~=nil)
+  snap.cyc_changed=false
+  if not snap.cyc_ok then
+    ctx.log('scan_once: 开始时世界周期未知，本次结果将标记为不可提交（cycle_ok=0）')
+  end
   scan_once_eggs={}
   scan_hits={}
   scan_miss={}
+  chestScan.list={}
+  chestScan.hits={}
+  chestScan.miss={}
+  chestScan.frame=nil
+  chest_diag={bp_ok=0,bp_skip=0,bp_unknown=0,skip={}}
   scan_last_frame=nil
   scan_once_egg_total=0
   scan_once_units=scan_units_count(g)
@@ -1305,6 +1513,9 @@ local function scan_once_restore(g,ctx)
     elseif okr then
       ctx.log(string.format('scan_once: AOI 还原 %s -> %.2f（读回验证通过）',
         before and string.format('%.2f',before) or '?',scan_once_aoi_orig))
+    elseif res=='unknown' then
+      ctx.log(string.format('scan_once: AOI 当前值读不到，无法确认是否被其他 mod 改动，本轮不写回（on_tick 每秒重试，目标 %.2f）',
+        scan_once_aoi_orig))
     else
       ctx.log(string.format('scan_once: AOI 还原到 %.2f 未通过读回验证，on_tick 将每秒重试',
         scan_once_aoi_orig))
@@ -1346,30 +1557,41 @@ local function scan_once_finish(g,ctx)
   local unix=nil
   local oku,u=pcall(wall_now,g)
   if oku and type(u)=='number' then unix=math.floor(u/1000) end
-  -- ok/complete/truncated/aoi_applied/restore_ok 五个状态分开写，
-  -- GUI 只有 ok=1 且 complete=1 且 truncated=0 且 aoi_applied=1 才允许整表替换。
+  -- ok/complete/truncated/aoi_applied/restore_ok/cycle_ok 分别写，
+  -- GUI 只有 ok=1 且 complete=1 且 truncated=0 且 aoi_applied=1 且 cycle_ok=1 才允许整表替换。
   local function b(v) return v and '1' or '0' end
-  local tail=string.format('complete=%s\ntruncated=%s\naoi_applied=%s\nrestore_ok=%s\n',
-    b(scan_once_complete),b(scan_once_truncated),b(scan_once_aoi_applied),b(scan_once_restore_ok))
+  local tail=string.format('complete=%s\ntruncated=%s\naoi_applied=%s\nrestore_ok=%s\ncycle_ok=%s\n',
+    b(scan_once_complete),b(scan_once_truncated),b(scan_once_aoi_applied),b(scan_once_restore_ok),
+    b(snap.cyc_ok))
   if scan_once_ok then
     ctx.write_state('scan-done.txt',string.format(
-      'finished_at=%s\neggs=%d\nelapsed=%.1f\nok=1\nunits=%d\nacct=%s\nmap=%s\nscan_id=%s\n%s',
+      'finished_at=%s\neggs=%d\nelapsed=%.1f\nok=1\nunits=%d\nacct=%s\nmap=%s\nscan_id=%s\ncycle=%s\n%s',
       unix and tostring(unix) or '?',scan_once_egg_total,el,scan_once_units,
-      acct and tostring(acct) or '?',mapid and tostring(mapid) or '?',scan_once_id or '?',tail))
+      acct and tostring(acct) or '?',mapid and tostring(mapid) or '?',scan_once_id or '?',
+      scan_once_cycle and tostring(scan_once_cycle) or '?',tail))
   else
     -- 收集异常等失败：保留诊断字段但 ok=0（GUI 只认 ok=1），scan_id 与本次一致
     ctx.write_state('scan-done.txt',string.format(
-      'finished_at=%s\neggs=0\nelapsed=%.1f\nok=0\nunits=%d\nacct=%s\nmap=%s\nscan_id=%s\n%serror=%s\n',
+      'finished_at=%s\neggs=0\nelapsed=%.1f\nok=0\nunits=%d\nacct=%s\nmap=%s\nscan_id=%s\ncycle=%s\n%serror=%s\n',
       unix and tostring(unix) or '?',el,scan_once_units,
-      acct and tostring(acct) or '?',mapid and tostring(mapid) or '?',scan_once_id or '?',tail,
+      acct and tostring(acct) or '?',mapid and tostring(mapid) or '?',scan_once_id or '?',
+      scan_once_cycle and tostring(scan_once_cycle) or '?',tail,
       (scan_once_error or 'unknown'):gsub('[\r\n]',' ')))
   end
   scan_once_phase='done'
   scan_progress(ctx,g,'done')
-  ctx.log(string.format('scan_once: 完成 eggs=%d elapsed=%.1fs ok=%s complete=%s truncated=%s aoi_applied=%s restore_ok=%s scan_id=%s',
+  ctx.log(string.format('scan_once: 完成 eggs=%d elapsed=%.1fs ok=%s complete=%s truncated=%s aoi_applied=%s restore_ok=%s cycle_ok=%s scan_id=%s',
     scan_once_egg_total,el,tostring(scan_once_ok),tostring(scan_once_complete),
     tostring(scan_once_truncated),tostring(scan_once_aoi_applied),tostring(scan_once_restore_ok),
-    scan_once_id or '?'))
+    tostring(snap.cyc_ok),scan_once_id or '?'))
+  -- 宝箱判据诊断：只在一份扫描结束时报一次，避免每 2 秒采样刷屏。
+  -- 计数是**累计采样次数**（每次采样都会把当时表里的 obj33 过一遍判据），
+  -- 不是「本次发现多少个宝箱」——点位数看 scan-chests.txt 的行数。
+  if chest_diag.bp_ok+chest_diag.bp_skip+chest_diag.bp_unknown>0 then
+    ctx.log(string.format('scan_once: 宝箱判据 采样命中 %d 次 / 蓝图不符排除 %d / 字段读不到降级 %d%s',
+      chest_diag.bp_ok,chest_diag.bp_skip,chest_diag.bp_unknown,
+      #chest_diag.skip>0 and ('（排除点位 '..table.concat(chest_diag.skip,'、')..'）') or ''))
+  end
 end
 
 -- 两个入口（配置 scan_once / 热键 scan_key）共用的启动函数：
@@ -1415,6 +1637,13 @@ local function scan_once_tick(ctx,g)
     scan_once_phase='idle'
   end
   if scan_once_phase~='scanning' and scan_once_phase~='settling' then return end
+  -- 扫描期间跨过世界刷新边界（比如 04:00）：前后两批数据不能混成一个周期。
+  if snap.cyc_ok and scan_once_cycle and CYCLE_ID and CYCLE_ID~=scan_once_cycle then
+    snap.cyc_ok=false
+    snap.cyc_changed=true
+    ctx.log(string.format('scan_once: 扫描期间周期 %s -> %s，本次结果标记为不可提交（cycle_ok=0）',
+      tostring(scan_once_cycle),tostring(CYCLE_ID)))
+  end
   -- 扫描开始后（拿到 acct/map 时）清空本图记忆，配合「整表刷新」重新建档
   if not scan_once_mem_cleared and acct and mapid then
     scan_once_mem_cleared=true
@@ -1485,7 +1714,22 @@ local function scan_once_tick(ctx,g)
     local txt,n=scan_eggs_text()
     last_scan_eggs=txt
     ctx.write_state('scan-eggs.txt',txt)
-    ctx.log('scan_once: 收集完成 eggs='..n..' units='..scan_once_units)
+    -- 宝箱终帧复核：最后一帧不在的直接丢掉（扫描期间被开启/被回收）
+    if ok and chestScan.frame then
+      for id in pairs(chestScan.list) do
+        if not chestScan.frame[id] then chestScan.list[id]=nil end
+      end
+    end
+    -- 并入累积表：宝箱点位固定、只刷新不搬家，多次扫描取并集才是全图。
+    do
+      local k=tostring(acct or '?')..'|'..tostring(mapid or '?')
+      chestScan.mem[k]=chestScan.mem[k] or {}
+      for id,c in pairs(chestScan.list) do chestScan.mem[k][id]=c end
+    end
+    local ctxt,cn=scan_chests_text()
+    chestScan.text=ctxt
+    ctx.write_state('scan-chests.txt',ctxt)
+    ctx.log('scan_once: 收集完成 eggs='..n..' chests='..cn..' units='..scan_once_units)
     scan_once_restore(g,ctx)
     scan_once_finish(g,ctx)
   end
@@ -1496,15 +1740,24 @@ end
 -- 挂机时一次长 GC 就能把回调推过 AzurLua 的 100ms 预算（2026-12-06 05:05 实机
 -- 就是被这个预算终止的）。现在改成「1 秒最多枚举一次，其余帧只用缓存坐标算距离」，
 -- 反射调用降到 1/4，纯 Lua 计算只有几十条记录，代价可忽略。
-local UNIT_CACHE_SEC=1.0
+-- 单位表缓存窗口（秒），直接内联省一个 local
 local unit_cache={at=-999,items={},total=0,sample='',trunc=false}
+-- 单位表快照的有效性（复审第 3 轮 P1）。两类情况必须分开：
+--   · 枚举成功、只是当前没有符合条件的目标 → 可以推导「目标已被收集」
+--   · 根本没拿到单位表（manager 缺失 / get_Values 不可用）→ 什么都不能推导
+-- 而目标缺席会触发撤点与删单，不可逆，所以不能让空 items 冒充「空快照」。
+-- （状态存在上面的 snap 表里；snapshot.txt 的写盘去重也在里面。）
 -- 上一次雷达周期里，因为找不到 obj3 外壳 / 销毁倒计时为负 / spawner 属巢而被排除的数量
 local egg_shell_skipped=0
 local egg_cd_skipped=0
 local egg_spawner_skipped=0
 
 local function scan_units_raw(g,wt)
-  if unit_cache.at>=-900 and (clock-unit_cache.at)<UNIT_CACHE_SEC then
+  if unit_cache.at>=-900 and (clock-unit_cache.at)<1.0 then
+    -- 缓存里存的就是上一轮的状态：同一批数据，照用即可。
+    snap.valid=(unit_cache.valid==true)
+    snap.partial=(unit_cache.partial==true)
+    snap.reason=unit_cache.reason
     return unit_cache
   end
   local items={}
@@ -1518,18 +1771,33 @@ local function scan_units_raw(g,wt)
       if ok3 then wm=w2 end
     end
   end
-  local units=wm and g.get(wm,'m_AllWorldMapUnits')
-  if not units then
-    unit_cache={at=clock,items={},total=0,sample='',trunc=false}
-    return unit_cache
+  -- 两种「不能拿缺席去做推断」的结局：
+  --   invalid = 根本没枚举成功（manager / 枚举器 / 反射调用出问题）
+  --   partial = 枚举撞上 20000 上限被截断，数据能显示但不能当「完整」
+  -- 两者都不写 #snapshot=valid，都不允许 GUI 按缺席删蛋、不允许宝箱按缺席撤点。
+  -- 而且**不缓存**（at=-999）：manager 往往只是切图瞬间不可用，下个 tick 就该重试。
+  local function bad(reason,is_partial)
+    snap.valid=false
+    snap.partial=(is_partial==true)
+    snap.reason=reason
+    return {at=-999,items={},total=0,sample='',trunc=false,
+            valid=false,partial=snap.partial,reason=reason}
   end
-  local vals=g.invoke(units,'get_Values',{})
-  local it=g.invoke(vals,'GetEnumerator',{})
+  if not wm then return bad('WorldMapMgr 不可用') end
+  local okun,units=pcall(g.get,wm,'m_AllWorldMapUnits')
+  if not okun or not units then return bad('m_AllWorldMapUnits 不可用') end
+  -- 四个反射调用全部单独保护。任何一个抛异常都必须让**本轮**快照失效，
+  -- 不能指望外层 pcall(scan_eggs) —— 那条路径会留下上一轮的 snap.valid=true。
+  local okv,vals=pcall(g.invoke,units,'get_Values',{})
+  if not okv or not vals then return bad('单位表 get_Values 不可用') end
+  local oke,it=pcall(g.invoke,vals,'GetEnumerator',{})
+  if not oke or not it then return bad('单位表 GetEnumerator 不可用') end
   local lim=0
   local truncated=false
   local samples={}
   while true do
-    local mv=g.invoke(it,'MoveNext',{})
+    local okm,mv=pcall(g.invoke,it,'MoveNext',{})
+    if not okm then return bad('MoveNext 抛异常') end
     if not mv then break end
     lim=lim+1
     if lim>SCAN_UNIT_MAX then
@@ -1537,10 +1805,14 @@ local function scan_units_raw(g,wt)
       truncated=true
       break
     end
-    local u=g.invoke(it,'get_Current',{})
+    local okc,u=pcall(g.invoke,it,'get_Current',{})
+    if not okc or u==nil then return bad('get_Current 抛异常或返回 nil') end
     local okt,obj=pcall(g.get,u,'ObjectType')
     if okt and obj~=nil and #samples<8 then samples[#samples+1]=tostring(obj) end
-    if okt and (obj==31 or obj==50 or obj==3) then
+    -- obj33 必须过统一判据；这条路径 0.25s 跑一轮，不累计诊断计数。
+    local take=okt and (obj==31 or obj==50 or obj==3)
+    if okt and obj==33 then take=chest_match(g,u,obj,false) end
+    if take then
       local x,y,z=vec3(g,g.get(u,'<BornPos>k__BackingField'))
       if x then
         local rec={obj=obj,x=x,y=y,z=z,
@@ -1549,14 +1821,21 @@ local function scan_units_raw(g,wt)
           -- 只有蛋要读这两个字段；obj3 数量是蛋的十倍以上，多读会拖慢雷达。
           local oks,sv=pcall(g.get,u,'<SpawnerId>k__BackingField')
           if oks and type(sv)=='number' then rec.spawner=sv end
-          local okc,cv=pcall(g.get,u,'m_DestroyCD')
-          if okc and type(cv)=='number' then rec.cd=cv end
+          local okc2,cv=pcall(g.get,u,'m_DestroyCD')
+          if okc2 and type(cv)=='number' then rec.cd=cv end
         end
         items[#items+1]=rec
       end
     end
   end
-  unit_cache={at=clock,items=items,total=lim,sample=table.concat(samples,','),trunc=truncated}
+  -- 只有「MoveNext 正常返回 false」才算完整。撞到上限被截断是 partial：
+  -- 数据仍可用于雷达显示，但**不是**完整快照，不能当缺席证据。
+  unit_cache={at=clock,items=items,total=lim,sample=table.concat(samples,','),
+              trunc=truncated,valid=(not truncated),partial=truncated,
+              reason=truncated and string.format('枚举达到上限 %d，结果不完整',SCAN_UNIT_MAX) or nil}
+  snap.valid=unit_cache.valid
+  snap.partial=unit_cache.partial
+  snap.reason=unit_cache.reason
   return unit_cache
 end
 
@@ -1575,7 +1854,17 @@ local function scan_eggs(g,wt,py,px,pz,fx,fz,maxm)
     end
     return false
   end
-  local eggs,kibos={},{}
+  local eggs,kibos,chests={},{},{}
+  -- 宝箱单独收一遍、不受 radar_max_m 限制：它要喂给地图（全 AOI 点位），
+  -- 而不是只喂给悬浮窗的「最近几个」。刷新时间不做任何记录。
+  for _,u in ipairs(c.items) do
+    if u.obj==33 then
+      local dh,ang=rel(px,pz,fx,fz,u.x,u.z)
+      local dy=(u.y or py)-py
+      local d3=math.sqrt(dh*dh+dy*dy)
+      chests[#chests+1]={dist=d3,ang=ang,dy=dy,x=u.x,y=u.y or py,z=u.z,id=u.id}
+    end
+  end
   local no_shell=0
   local cd_skip=0
   local sp_skip=0
@@ -1590,10 +1879,13 @@ local function scan_eggs(g,wt,py,px,pz,fx,fz,maxm)
       if d3<=maxm then
         local rec={dist=d3,ang=ang,dy=dy,x=u.x,y=u.y or py,z=u.z,id=u.id}
         if u.obj==31 then
-          -- 空鸟窝：销毁倒计时为负，或由"巢"的 spawner 生成
+          -- 空鸟窝：销毁倒计时为负，或由「巢」的 spawner 生成**且没有可交互外壳**。
+          -- 只看 spawner 会误杀真蛋（与 scan_collect 同一处修正）：
+          -- 2026-12-09 实测地图 101 的蛋 300031 有外壳、可拾取，SpawnerId 却是 550001。
           local empty=false
           if u.cd and u.cd<0 then empty=true; cd_skip=cd_skip+1 end
-          if (not empty) and u.spawner and EGG_SPAWNER_DENY[u.spawner] then
+          if (not empty) and u.spawner and EGG_SPAWNER_DENY[u.spawner]
+              and shell_filter and (not has_shell(u.x,u.z)) then
             empty=true; sp_skip=sp_skip+1
           end
           if empty then
@@ -1614,10 +1906,11 @@ local function scan_eggs(g,wt,py,px,pz,fx,fz,maxm)
   egg_spawner_skipped=sp_skip
   table.sort(eggs,function(p,q) return p.dist<q.dist end)
   table.sort(kibos,function(p,q) return p.dist<q.dist end)
+  table.sort(chests,function(p,q) return p.dist<q.dist end)
   scan_unit_trunc=c.trunc
   egg_total=c.total
   egg_sample=c.sample
-  return eggs,kibos
+  return eggs,kibos,chests
 end
 
 local function tag_dy(dy)
@@ -1638,20 +1931,11 @@ local function on(v)
   return false
 end
 
-local last_tips_sig=''
-local last_targets=''
-local last_eggs=''
-local last_unit_ids=''
-local last_unit_detail=''
-local last_unit_hash=0          -- 滚动哈希（乘 131 取模），用于免拼接比对
-local last_unit_count=0
+-- 这两个也用 wr 表存（主 chunk local 上限），字段：wr.tips_sig / wr.targets
+-- 写盘去重缓存（正文 / 会话标签 / 滚动哈希）。合成一张表是因为 Lua 主 chunk
+-- 有 200 个 local 的硬上限，加宝箱功能时已经撞过一次。
+local wr={}
 local unit_dump_tick=0
-local last_interacts=''
-local last_items=''
-local last_player=''
-local last_player_meta=''       -- 上次写入 player.txt 时的 session|cycle
-local last_eggs_meta=''         -- 同上，eggs.txt
-local last_targets_meta=''      -- 同上，targets.txt
 -- 会话或周期变了必须强制重写一次。否则正文不变时我们一直不写盘，
 -- 文件里的 #session 会停在旧会话，GUI 会认为两份文件不属于同一会话而拒绝累计 dwell。
 local function meta_key() return tostring(SESSION_ID)..'|'..tostring(CYCLE_ID) end
@@ -1669,9 +1953,9 @@ local function write_player(ctx,g)
   -- body 只含坐标，去重按 body；#session/#cycle/#updated 每次写入现取
   local body=string.format('%.2f,%.2f,%.2f\n%.4f,%.4f',px,pz,py or 0,fx or 0,fz or 1)
   local mk=meta_key()
-  if body~=last_player or mk~=last_player_meta then
-    last_player=body
-    last_player_meta=mk
+  if body~=wr.player or mk~=wr.player_meta then
+    wr.player=body
+    wr.player_meta=mk
     ctx.write_state('player.txt',with_meta(body,g))
   end
 end
@@ -1679,7 +1963,7 @@ end
 -- 当前 tips 全量快照（id,x,y,z），供悬浮窗维护"历史目标库"。
 -- 头行 #acct=<playerId> 让悬浮窗按账号隔离历史，切账号不会串。
 -- 之所以不在这里做持久化：Lua 沙箱没有读文件接口，历史库由 radar.ps1 维护。
-local function write_eggs(ctx,eggs)
+local function write_eggs(ctx,g,eggs)
   local rows={}
   for _,e in ipairs(eggs or {}) do
     if e.id and e.x then
@@ -1688,11 +1972,138 @@ local function write_eggs(ctx,eggs)
   end
   local body=table.concat(rows,'\n')
   local mk=meta_key()
-  if body~=last_eggs or mk~=last_eggs_meta then
-    last_eggs=body
-    last_eggs_meta=mk
-    ctx.write_state('eggs.txt',with_meta(body,g))
+  -- 除了「内容变了」，每 1 秒也强制重写一次：读方要按 #updated 判断这份快照
+  -- 还在不在更新。正文长期不变（比如这张图确实没有蛋）时如果不刷新，
+  -- 读方会以为文件停了，从而永久放弃「按缺席删蛋」——那就等于功能失效。
+  local force=(clock-(wr.eggs_at or 0))>=1.0
+  if body~=wr.eggs or mk~=wr.eggs_meta or force then
+    wr.eggs=body
+    wr.eggs_meta=mk
+    wr.eggs_at=clock
+    -- #snapshot=valid 表示「这份内容来自一次成功的单位枚举」。
+    ctx.write_state('eggs.txt',with_meta(body,g,{'#snapshot=valid'}))
   end
+end
+
+-- 当前 AOI 内的宝箱快照（id,x,z），供地图画紫色圆点。
+-- 与 scan-chests.txt（扫描建库的全图清单）互补：这个只反映「此刻加载进视野的」。
+local function write_chests(ctx,g,chests)
+  local rows={}
+  for _,e in ipairs(chests or {}) do
+    if e.id and e.x then
+      rows[#rows+1]=string.format('%d,%.1f,%.1f',e.id,e.x,e.z)
+    end
+  end
+  local body=table.concat(rows,'\n')
+  local mk=meta_key()
+  -- 同 eggs.txt：每 1 秒至少重写一次，保证读方看到的 #updated 是新鲜的。
+  local force=(clock-(wr.chest_at or 0))>=1.0
+  if body~=wr.chest or mk~=wr.chest_meta or force then
+    wr.chest=body
+    wr.chest_meta=mk
+    wr.chest_at=clock
+    ctx.write_state('chests.txt',with_meta(body,g,{'#snapshot=valid'}))
+  end
+end
+
+-- 快照有效性声明：state=valid|partial|invalid + reason。
+--   valid   这一轮枚举完整成功 → 缺席可以当真
+--   partial 撞到枚举上限被截断 → 可显示，但不得用于缺席推断
+--   invalid 没枚举成功（manager / 反射 / 异常）→ 保留上一份数据，不得推断
+-- 只在状态变化或每隔 5 秒写一次（读方按 #updated 判新鲜度，阈值 6 秒）。
+local function write_snapshot(ctx,g)
+  local state='valid'
+  if not snap.valid then
+    state=(snap.partial and 'partial') or 'invalid'
+  end
+  local reason=snap.valid and '' or tostring(snap.reason or 'unknown')
+  local body=string.format('state=%s\nreason=%s',state,reason)
+  local mk=meta_key()
+  if body==snap.wr_body and mk==snap.wr_meta and (clock-snap.wr_at)<5 then return end
+  snap.wr_body=body
+  snap.wr_meta=mk
+  snap.wr_at=clock
+  ctx.write_state('snapshot.txt',with_meta(body,g))
+end
+
+-- 宝箱「已开启」判定（2026-12-07 实测时间线）：
+--   t=78.50  交互点先消失（DefaultWorldInteractAction 没了）
+--   t=78.75  实体从 m_AllWorldMapUnits 移除
+-- 移除前 m_DestroyCD 一直是 -0.0183、m_Disposed=false、view/logic 都还是 true，
+-- 也就是**实体字段上没有任何"已开启"的标记**，只能靠「消失 + 玩家当时在交互距离内」判定。
+-- 走远导致的 AOI 卸载距离远大于 4 米（交互半径 3 米 + 1 米余量），不会误删。
+-- 判定「这个点位已经没有实体了」的距离。
+-- 4 米是交互半径 + 余量，但宝箱常被放在不起眼的角落，要求玩家精确走到那么近
+-- 太难触发（用户实测反馈）。20 米内 AOI 必然已加载，箱子不在就是真的不在。
+-- 配合 missNeed：连续几轮都看不到才认，避免进图/传送瞬间单位表没填满时误判。
+chestScan.openR=20.0
+chestScan.missNeed=3   -- 雷达 0.25 秒一轮 → 约 0.75 秒
+-- 宝箱身份用坐标，不用 WorldMapId：id 是运行时分配的，重新登录会变，
+-- 同一坐标会因此变成两条记录、开箱后旧 id 那条永远删不掉（BUG-062）。
+-- 键统一为 "%.1f,%.1f"（与状态文件的小数位一致）。
+chestScan.track=function(chests,px,pz)
+  local cs=chestScan
+  -- 账号 / 地图 变了才清空本会话的「已开启」记忆（宝箱是按 acct|map 归档的）。
+  -- **不要**因为世界刷新周期变化就清：宝箱是玩家个人浮动刷新，
+  -- 开过之后要等游戏自己刷回来（可能几天），再由后续扫描发现才恢复。
+  local scope=string.format('%s|%s',tostring(acct or '?'),tostring(mapid or '?'))
+  if cs.scope~=scope then
+    cs.scope=scope
+    cs.opened={}
+    cs.seen={}
+  end
+  cs.seen=cs.seen or {}
+  cs.opened=cs.opened or {}
+  local cur={}
+  cs.miss=cs.miss or {}
+  for _,c in ipairs(chests or {}) do
+    local k=string.format('%.1f,%.1f',c.x,c.z)
+    cur[k]=c
+    cs.seen[k]={id=c.id,x=c.x,z=c.z,at=clock}
+    cs.miss[k]=nil
+    -- 同一坐标重新出现 = 已经刷新重生了，撤销「已开启」标记
+    if cs.opened[k] then cs.opened[k]=nil end
+  end
+  if px then
+    for k,s in pairs(cs.seen) do
+      if not cur[k] then
+        local dx,dz=s.x-px,s.z-pz
+        local d=math.sqrt(dx*dx+dz*dz)
+        -- 判定距离 20 米（原 4 米）：宝箱常被设计在不起眼的角落，
+        -- 要求玩家精确走到交互半径内才敢判「已经没了」太难触发。
+        -- 20 米内 AOI 必然已加载（单位表覆盖远大于此），箱子不在就是真的不在。
+        -- 但要**连续缺失几次**才算：进图/传送瞬间单位表可能还没填满，
+        -- 单帧缺席不足以证明，一旦误判会把点位永久写进已开启表。
+        if d<=cs.openR then
+          local n=(cs.miss[k] or 0)+1
+          cs.miss[k]=n
+          if n>=cs.missNeed then
+            cs.miss[k]=nil
+            cs.seen[k]=nil
+            cs.opened[k]={id=s.id,x=s.x,z=s.z,ts=clock}
+          end
+        else
+          cs.miss[k]=nil
+          cs.seen[k]=nil
+        end
+      end
+    end
+  end
+end
+
+-- 已开启清单：id,x,z。GUI / 地图据此把点位从列表和底图上撤掉。
+chestScan.opened_text=''
+chestScan.opened_body=function()
+  local list={}
+  for _k,v in pairs(chestScan.opened or {}) do
+    list[#list+1]={id=v.id or 0,x=v.x,z=v.z}
+  end
+  table.sort(list,function(a,b) return a.id<b.id end)
+  local rows={}
+  for _,c in ipairs(list) do
+    rows[#rows+1]=string.format('%d,%.1f,%.1f',c.id,c.x,c.z)
+  end
+  return table.concat(rows,'\n')
 end
 
 -- 安全取值：字段不存在 / 调用失败都只回 nil，不抛异常
@@ -1747,8 +2158,8 @@ local function write_items(ctx,order)
     irows[#irows+1]=string.format('%s,%s,%d,%.0f,%.1f,%.1f',grp.kind,tostring(grp.sid),grp.n,grp.dist or 0,grp.x or 0,grp.z or 0)
   end
   local itxt=table.concat(irows,'\n')
-  if itxt~=last_items then
-    last_items=itxt
+  if itxt~=wr.items then
+    wr.items=itxt
     ctx.write_state('items.txt',itxt)
   end
 end
@@ -1817,8 +2228,8 @@ local function write_interacts(ctx,g)
     end
   end
   local txt=table.concat(rows,'\n')
-  if txt~=last_interacts then
-    last_interacts=txt
+  if txt~=wr.interacts then
+    wr.interacts=txt
     ctx.write_state('interacts.txt',txt)
   end
   -- 契约：write_items() 在 write_interacts() 之后同帧写，按 E→S→H 再按 sId 升序
@@ -1838,11 +2249,16 @@ local function write_units(ctx,g)  local okw,wm=pcall(g.get,worldType,'<WorldMap
   local det={}
   local n=0
   local h=0
+  local cur_err=false          -- 枚举中途反射失败：按「截断」上报，别当成完整
   while n<UNIT_MAX do
     local okm,mv=pcall(g.invoke,it,'MoveNext',{})
     if not okm or not mv then break end
     n=n+1
-    local u=select(2,pcall(g.invoke,it,'get_Current',{}))
+    local okc,u=pcall(g.invoke,it,'get_Current',{})
+    if not okc then
+      cur_err=true
+      break
+    end
     local id=tonumber(select(2,pcall(g.get,u,'<WorldMapId>k__BackingField')))
     if id then
       ids[#ids+1]=id
@@ -1861,31 +2277,35 @@ local function write_units(ctx,g)  local okw,wm=pcall(g.get,worldType,'<WorldMap
     end
   end
   -- 精确判断是「正好 20000 条」还是「还有第 20001 条被截断」
-  local truncated=false
+  local truncated=cur_err
   if n>=UNIT_MAX then
     local okm,mv=pcall(g.invoke,it,'MoveNext',{})
     if okm and mv then truncated=true end
   end
   if truncated and not unit_trunc_warned then
     unit_trunc_warned=true
-    ctx.log('units 达到上限 '..UNIT_MAX..'，可能有截断')
+    if cur_err then
+      ctx.log('units: get_Current 反射异常，枚举中断（按截断处理）')
+    else
+      ctx.log('units 达到上限 '..UNIT_MAX..'，可能有截断')
+    end
   elseif not truncated then
     unit_trunc_warned=false
   end
   if want then unit_dump_tick=0 end
   -- 只有 id 集合（顺序敏感）真的变化才 table.concat + 写盘
-  if h~=last_unit_hash or #ids~=last_unit_count then
-    last_unit_hash=h;last_unit_count=#ids
+  if h~=wr.unit_hash or #ids~=wr.unit_count then
+    wr.unit_hash=h;wr.unit_count=#ids
     local txt=table.concat(ids,'\n')
-    if txt~=last_unit_ids then
-      last_unit_ids=txt
+    if txt~=wr.unit_ids then
+      wr.unit_ids=txt
       ctx.write_state('units.txt',txt)
     end
   end
   if want and #det>0 then
     local d='#id,objectType,basicType,x,z\n'..table.concat(det,'\n')
-    if d~=last_unit_detail then
-      last_unit_detail=d
+    if d~=wr.unit_detail then
+      wr.unit_detail=d
       ctx.write_state('units-full.txt',d)
     end
   end
@@ -1943,7 +2363,7 @@ local function filter_tips_ghost(list)
   return out,ghosts
 end
 
-local function write_targets(ctx,spec)  local rows={}
+local function write_targets(ctx,g,spec)  local rows={}
   if acct then rows[#rows+1]='#acct='..tostring(acct) end
   if mapid then rows[#rows+1]='#map='..tostring(mapid) end
   for _,s in ipairs(spec or {}) do
@@ -1953,9 +2373,9 @@ local function write_targets(ctx,spec)  local rows={}
   end
   local body=table.concat(rows,'\n')
   local mk=meta_key()
-  if body~=last_targets or mk~=last_targets_meta then
-    last_targets=body
-    last_targets_meta=mk
+  if body~=wr.targets or mk~=wr.targets_meta then
+    wr.targets=body
+    wr.targets_meta=mk
     ctx.write_state('targets.txt',with_meta(body,g))
   end
 end
@@ -1980,8 +2400,8 @@ local function update_radar(ctx,g)
   local newacct=pd and tonumber(select(2,pcall(g.get,pd,'<playerId>k__BackingField')))
   if newacct and newacct~=acct then
     acct=newacct
-    last_targets=''
-    last_tips_sig=''
+    wr.targets=''
+    wr.tips_sig=''
     reset_tips_frames()
     ctx.log('account switch -> '..tostring(acct))
   end
@@ -1993,7 +2413,7 @@ local function update_radar(ctx,g)
       if newmap and newmap~=mapid then
         -- 切图瞬间 tips 里可能还是上一张图的目标，直接写会造成串图
         map_switch_at=clock
-        last_tips_sig=''
+        wr.tips_sig=''
         reset_tips_frames()
         ctx.log('map switch -> '..tostring(newmap)..'（2 秒内暂停 targets 写入）')
       end
@@ -2032,9 +2452,9 @@ local function update_radar(ctx,g)
   end
   local sig=''
   for _,s in ipairs(spec or {}) do sig=sig..tostring(s.id)..',' end
-  write_targets(ctx,spec)
-  if sig~=last_tips_sig then
-    last_tips_sig=sig
+  write_targets(ctx,g,spec)
+  if sig~=wr.tips_sig then
+    wr.tips_sig=sig
     local det={}
     for _,s in ipairs(spec or {}) do
       if s.missing then det[#det+1]=tostring(s.id)..'=?'
@@ -2055,62 +2475,111 @@ local function update_radar(ctx,g)
   else
     lines[#lines+1]='奇波 --'
   end
-  if not on(ctx.setting('egg_radar',true)) then
-    lines[#lines+1]='蛋雷达已关闭'
-  else
-    local eggs={}
-    local ok2,e1=pcall(scan_eggs,g,worldType,py,px,pz,fx,fz,maxm)
-    if ok2 then eggs=e1 or {} elseif not egg_dbg_done then egg_dbg_done=true; ctx.log('egg err '..tostring(e1)) end
-    if ok2 then
-      -- 0.5.23：枚举触顶只告警一次（每次进入截断状态一条）
+  -- 单位表采集：一帧只跑一次，蛋雷达与紫箱共用（复审第 3 轮 P1）。
+  -- 「关掉蛋雷达」只应该影响蛋的显示与写盘，不能让紫箱拿到一份空快照——
+  -- 空 chests 会被 chestScan.track 当成「刚看到的箱子都不见了」，
+  -- 玩家恰好站在 4 米内就会被写成「已开启」，点位从此从地图上消失。
+  local egg_radar_on=on(ctx.setting('egg_radar',true))
+  local eggs={}
+  local chests_now={}
+  local ok2=false
+  local snap_ok=false
+  do
+    local okc,e1,k1,c1=pcall(scan_eggs,g,worldType,py,px,pz,fx,fz,maxm)
+    if okc then
+      ok2=true
+      eggs=e1 or {}
+      chests_now=c1 or {}
+      snap_ok=snap.valid
+      if not egg_dbg_done then
+        egg_dbg_done=true
+        ctx.log('eggs n='..tostring(#eggs)..' total='..tostring(egg_total)..' max='..tostring(maxm)..' sample='..egg_sample)
+      end
       if scan_unit_trunc and not scan_unit_trunc_warned then
         scan_unit_trunc_warned=true
         ctx.log('scan units 达到上限 '..SCAN_UNIT_MAX..'，可能有截断')
       elseif not scan_unit_trunc then
         scan_unit_trunc_warned=false
       end
-    end
-    if ok2 then write_eggs(ctx,eggs) end
-    if not egg_dbg_done then
+      if egg_total~=last_egg_total then
+        last_egg_total=egg_total
+        ctx.log('scan units='..tostring(egg_total)..' eggs='..tostring(#eggs)
+          ..' shell_skipped='..tostring(egg_shell_skipped))
+      end
+    elseif not egg_dbg_done then
       egg_dbg_done=true
-      ctx.log('eggs n='..tostring(#eggs)..' total='..tostring(egg_total)..' max='..tostring(maxm)..' sample='..egg_sample)
+      ctx.log('egg err '..tostring(e1))
     end
-    if egg_total~=last_egg_total then
-      last_egg_total=egg_total
-      ctx.log('scan units='..tostring(egg_total)..' eggs='..tostring(#eggs)
-        ..' shell_skipped='..tostring(egg_shell_skipped))
+    if not okc then
+      -- 采集整个抛异常：必须当场把本轮快照打成无效，
+      -- 否则上一轮的 snap.valid=true 会活下来，write_snapshot 会继续写 valid。
+      snap.valid=false
+      snap.partial=false
+      snap.reason='采集异常：'..tostring(e1)
     end
-    local cur_a=tostring(acct or '?')
-    local cur_m=tostring(mapid or '?')
-    local seen={}
-    for _,t in ipairs(eggs) do
-      local k=string.format('%s|%s|%.1f,%.1f',cur_a,cur_m,t.x,t.z)
-      seen[k]=true
-      local e=egg_mem[k]
-      if not e then
-        e={x=t.x,y=t.y,z=t.z,a=cur_a,m=cur_m,minD=1e9}
-        egg_mem[k]=e
-      end
-      e.x=t.x; e.y=t.y; e.z=t.z
-      if px then
-        local dh=rel(px,pz,fx,fz,t.x,t.z)
-        if dh<e.minD then e.minD=dh end
-      end
-    end
+  end
+  if (not ok2) or (not snap_ok) then
+    local why=ok2 and tostring(snap.reason or '单位表不可用') or ('采集异常：'..tostring(snap.reason or '?'))
+    if snap.told~=why then snap.told=why; ctx.log('采集无效：'..why..'（保留上一份快照，不据此删目标）') end
+  elseif snap.told~=nil then
+    snap.told=nil
+    ctx.log('采集恢复有效')
+  end
+  write_snapshot(ctx,g)
+
+  -- 蛋的权威数据（eggs.txt）与「悬浮窗是否显示蛋」解耦（复审 P1-B）。
+  -- 关掉蛋雷达只是不想在悬浮窗里看到蛋，不该让 eggs.txt 停止更新——
+  -- 一旦停下，GUI 手里的旧列表就会变成「这些蛋现在都不在」的伪证据。
+  if snap_ok then
+    write_eggs(ctx,g,eggs)
+  end
+
+  if not egg_radar_on then
+    lines[#lines+1]='蛋雷达已关闭'
+  elseif not ok2 then
+    lines[#lines+1]='蛋 --（采集异常，保留上次数据）'
+  elseif snap.partial then
+    lines[#lines+1]='蛋 --（枚举被截断，已暂停删除判定）'
+  elseif not snap_ok then
+    lines[#lines+1]=string.format('蛋 --（采集无效：%s，保留上次数据）',
+      tostring(snap.reason or '单位表不可用'))
+  else
     local merged={}
     for _,t in ipairs(eggs) do merged[#merged+1]=t end
-    for k,m in pairs(egg_mem) do
-      -- 只显示当前账号 + 当前地图的记忆，切图/切号不串库
-      if not seen[k] and m.a==cur_a and m.m==cur_m then
-        if m.minD<10 then
-          -- 曾经靠到 10m 内且已从当前帧消失 = 确认已拾取，删单条
-          egg_mem[k]=nil
-        else
-          local dh,ang=rel(px,pz,fx,fz,m.x,m.z)
-          local dy=m.y-py
-          local d3=math.sqrt(dh*dh+dy*dy)
-          if d3<=maxm then
-            merged[#merged+1]={dist=d3,ang=ang,dy=dy,x=m.x,y=m.y,z=m.z,mem=true}
+    -- 走到这里已经保证「本轮枚举成功且有效」，所以「这一帧没看到」
+    -- 才可以解释成「蛋已被拾取」。复审 P2-4 只挡住了 pcall 异常，
+    -- 挡不住「函数正常返回但底层没枚举」——那种情况由上面的 snap_ok 拦下。
+    do
+      local cur_a=tostring(acct or '?')
+      local cur_m=tostring(mapid or '?')
+      local seen={}
+      for _,t in ipairs(eggs) do
+        local k=string.format('%s|%s|%.1f,%.1f',cur_a,cur_m,t.x,t.z)
+        seen[k]=true
+        local e=egg_mem[k]
+        if not e then
+          e={x=t.x,y=t.y,z=t.z,a=cur_a,m=cur_m,minD=1e9}
+          egg_mem[k]=e
+        end
+        e.x=t.x; e.y=t.y; e.z=t.z
+        if px then
+          local dh=rel(px,pz,fx,fz,t.x,t.z)
+          if dh<e.minD then e.minD=dh end
+        end
+      end
+      for k,m in pairs(egg_mem) do
+        -- 只显示当前账号 + 当前地图的记忆，切图/切号不串库
+        if not seen[k] and m.a==cur_a and m.m==cur_m then
+          if m.minD<10 then
+            -- 曾经靠到 10m 内且已从当前帧消失 = 确认已拾取，删单条
+            egg_mem[k]=nil
+          else
+            local dh,ang=rel(px,pz,fx,fz,m.x,m.z)
+            local dy=m.y-py
+            local d3=math.sqrt(dh*dh+dy*dy)
+            if d3<=maxm then
+              merged[#merged+1]={dist=d3,ang=ang,dy=dy,x=m.x,y=m.y,z=m.z,mem=true}
+            end
           end
         end
       end
@@ -2130,6 +2599,44 @@ local function update_radar(ctx,g)
       if rest>0 then
         lines[#lines+1]=string.format('另有 %d 个蛋', rest)
       end
+    end
+  end
+  -- 紫色宝箱：采集与蛋雷达解耦（跟蛋雷达开关无关），
+  -- 但只有「本轮枚举有效」时才允许写快照、才允许按缺席推断开启。
+  -- 只列最近 4 个，避免悬浮窗被 17 个点位撑高。
+  do
+    if ok2 and snap_ok then
+      write_chests(ctx,g,chests_now)
+      chestScan.track(chests_now,px,pz)
+    end
+    local obody=chestScan.opened_body()
+    -- 除了正文变化，会话/周期/账号/地图变化也要重写一次：
+    -- 否则 mod 重载后 opened 表是空的、正文也空，会被去重逻辑跳过，
+    -- 磁盘上留着的仍是**上一个会话**的开启记录（GUI 会当成当前会话的）。
+    local omk=meta_key()..'|'..tostring(acct or '?')..'|'..tostring(mapid or '?')
+    if obody~=chestScan.opened_text or omk~=chestScan.opened_meta then
+      chestScan.opened_text=obody
+      chestScan.opened_meta=omk
+      ctx.write_state('chests-opened.txt',with_meta(obody,g))
+    end
+    if (not ok2) or (not snap_ok) then
+      if snap.partial then
+        lines[#lines+1]='紫箱 --（枚举被截断，点位未更新）'
+      else
+        lines[#lines+1]='紫箱 --（采集无效，点位未更新）'
+      end
+    elseif #chests_now==0 then
+      lines[#lines+1]='紫箱 --'
+    else
+      local show=#chests_now
+      local rest=0
+      if show>4 then show=3; rest=#chests_now-3 end
+      for i=1,show do
+        local t=chests_now[i]
+        lines[#lines+1]=string.format('紫箱 (%.0f,%.0f) %dm %s%s',
+          t.x,t.z,math.floor(t.dist+0.5),dirword(t.ang),tag_dy(t.dy))
+      end
+      if rest>0 then lines[#lines+1]=string.format('另有 %d 个紫箱',rest) end
     end
   end
   local txt=table.concat(lines,'\n')
@@ -2201,16 +2708,16 @@ local function on_start_impl(ctx)
   unit_cache={at=-999,items={},total=0,sample='',trunc=false}
   perf_at={};stage_err_at={};tick_err_at=-999;tick_err_n=0
   trace={};trace_sig='';trace_acc=0;trace_bytes=0;trace_fields=nil
-  last_items='';last_player='';interacts_acc=0;player_acc=0
-  last_player_meta='';last_eggs_meta='';last_targets_meta=''
+  wr.items='';wr.player='';interacts_acc=0;player_acc=0
+  wr.player_meta='';wr.eggs_meta='';wr.targets_meta=''
   last_scan_log='';last_scan_clamp=nil;last_aoi_log='';last_aoi_clamp=nil
-  last_unit_hash=0;last_unit_count=0;unit_trunc_warned=false
+  wr.unit_hash=0;wr.unit_count=0;unit_trunc_warned=false
   scan_unit_trunc=false;scan_unit_trunc_warned=false
   last_hud_log='';last_hud_clamp=nil
   scan_once_phase='idle';scan_once_start=0;scan_once_id=nil;scan_once_aoi_orig=nil;scan_once_aoi_touched=false
   scan_once_restore_retry_at=-1;param_warn_last={}
   scan_once_progress_at=-1;scan_once_eggs={};scan_hits={};scan_once_egg_total=0;scan_once_units=0
-  scan_once_ok=true;last_scan_eggs='';scan_once_mem_cleared=false;scan_key_prev=false
+  scan_once_ok=true;last_scan_eggs='';chestScan.text='';scan_once_mem_cleared=false;scan_key_prev=false
   -- / 跨会话不能残留「上一条命」的完整性与参数快照
   scan_once_complete=true;scan_once_truncated=false;scan_once_aoi_applied=true
   scan_once_restore_ok=true;scan_once_error=nil
@@ -2366,17 +2873,33 @@ local function on_stop_impl(ctx)
   local g=ctx.game
   -- 逐个还原 + 读回验证。每一项都独立 pcall，任何一项失败都不提前 return；
   -- 也不再拿 100.0 / 1.0 / 1225 之类猜测值兜底（orig=nil 一律跳过）。
+  -- 结局四态分别计数：停在「未知」上不能谎报成成功（复审 P1-1）。
+  local stop_ok,stop_fail,stop_conflict,stop_unknown=0,0,0,0
+  local unknown_labels={}
   local function stop_restore(label,read_fn,write_fn,orig)
+    if orig==nil then return end
+    local res
     local ok,err=pcall(function()
-      if orig==nil then return end
-      local res=param_restore(ctx,label,read_fn,write_fn,orig)
-      if res=='conflict' then
+      local r=param_restore(ctx,label,read_fn,write_fn,orig)
+      res=r
+      if r==true then
+        stop_ok=stop_ok+1
+      elseif r=='conflict' then
+        stop_conflict=stop_conflict+1
         pcall(ctx.log,label..': 其他 mod 已修改该参数，保留对方值（不回写）')
-      elseif not res then
+      elseif r=='unknown' then
+        stop_unknown=stop_unknown+1
+        unknown_labels[#unknown_labels+1]=label
+        pcall(ctx.log,label..': 恢复状态未知（当前值读不到），已放弃写回')
+      else
+        stop_fail=stop_fail+1
         pcall(ctx.log,label..': 还原失败，参数可能仍被修改')
       end
     end)
-    if not ok then pcall(ctx.log,label..': 还原时异常 '..tostring(err)) end
+    if not ok then
+      stop_fail=stop_fail+1
+      pcall(ctx.log,label..': 还原时异常 '..tostring(err))
+    end
   end
   for _,r in pairs(records) do
     local tag=tostring(r.key or '?')
@@ -2428,6 +2951,18 @@ local function on_stop_impl(ctx)
       'phase=aborted\nelapsed=%.1f\neggs=%d\nunits=%d\nscan_id=%s\nscan_once=1\n',
       el,scan_once_egg_total,scan_once_units,scan_once_id or '?'))
     scan_once_phase='aborted'
+  end
+  -- 恢复结算：四态各自计数，绝不把「未知」记成成功（复审 P1-1）。
+  -- 只有全部成功时才是一条安静的成功日志；否则把建议一并写出来。
+  if stop_ok+stop_fail+stop_conflict+stop_unknown>0 then
+    pcall(ctx.log,string.format('参数恢复: 成功 %d / 失败 %d / 冲突保留 %d / 状态未知 %d',
+      stop_ok,stop_fail,stop_conflict,stop_unknown))
+    if stop_fail+stop_unknown>0 then
+      local bad={}
+      for _,l in ipairs(unknown_labels) do bad[#bad+1]=l end
+      local hint=#bad>0 and ('（未知项：'..table.concat(bad,'、')..'）') or ''
+      pcall(ctx.log,'参数恢复未验证完成'..hint..'：建议重启游戏或重新加载本 mod，让游戏重置这些参数')
+    end
   end
   scan_once_aoi_touched=false
   records={};applied=false;scan_mgr=nil;scan_orig=nil;aoi_type=nil;aoi_orig=nil
