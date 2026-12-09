@@ -37,8 +37,9 @@ jobs:
           tools/check_state.py
           tools/selftest.py
           tools/mapdata.py
+          tools/smoke_server.py
 
-      - name: 离线自测（52 项）
+      - name: 离线自测（91 项）
         run: python tools/selftest.py
 
       - name: 契约校验（正式 fixture，0 错误 0 警告）
