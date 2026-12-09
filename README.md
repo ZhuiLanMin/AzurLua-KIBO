@@ -3,9 +3,11 @@
 [![CI](https://github.com/ZhuiLanMin/AzurLua-KIBO/actions/workflows/ci.yml/badge.svg)](https://github.com/ZhuiLanMin/AzurLua-KIBO/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-《Azur Promilia（蓝色星原：旅谣）》的**每日奇波 / 蛋清理**辅助工具链：游戏内 Lua mod + 桌面 GUI + 本机地图服务。
+《Azur Promilia（蓝色星原：旅谣）》的**每日奇波 / 蛋清理 + 紫色宝箱点位**辅助工具链：游戏内 Lua mod + 桌面 GUI + 本机地图服务。
 
-> 定位很小：帮你每天把随世界刷新出现的特殊奇波与蛋找出来、清掉，清一个从清单里少一个。
+> 定位很小：帮你把**当天该清理的特殊奇波与蛋**找出来、清掉，清一个从清单里少一个；
+> 顺带把**紫色宝箱**的点位标在地图和列表上，开启后自动撤点。
+> 两类目标刷新机制不同：奇波/蛋每天 04:00 换一批；宝箱是你开过之后按游戏自己的时间各自回来。
 > 不管理长期探索进度，不修改游戏资源，不上传任何数据。
 
 ---
